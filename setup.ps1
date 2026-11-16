@@ -5,7 +5,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\cli\setup.ps1 [-DfilesHome D:\opb\discord-files]
 
-param([string]$DfilesHome = 'D:\opb\discord-files')
+param([string]$DfilesHome = 'D:\opb\discord-files', [string]$FlowHome = 'D:\opb\flow')
 
 $ErrorActionPreference = 'Stop'
 $main = (git -C $PSScriptRoot worktree list --porcelain | Select-Object -First 1) -replace '^worktree ', ''
@@ -29,6 +29,11 @@ if (-not [Environment]::GetEnvironmentVariable('DFILES_HOME', 'User')) {
     Write-Host "DFILES_HOME set to $DfilesHome"
 }
 New-Item -ItemType Directory -Force ([Environment]::GetEnvironmentVariable('DFILES_HOME', 'User')) | Out-Null
+if (-not [Environment]::GetEnvironmentVariable('FLOW_HOME', 'User')) {
+    [Environment]::SetEnvironmentVariable('FLOW_HOME', $FlowHome, 'User')
+    Write-Host "FLOW_HOME set to $FlowHome"
+}
+New-Item -ItemType Directory -Force ([Environment]::GetEnvironmentVariable('FLOW_HOME', 'User')) | Out-Null
 
 # Report what's still missing
 $todo = @()
@@ -40,7 +45,7 @@ foreach ($v in 'TRELLO_API_KEY', 'TRELLO_TOKEN', 'TASKS_DISCORD_BOT_TOKEN') {
 }
 if (-not (Test-Path (Join-Path $main '.tasks.json'))) { $todo += "copy .tasks.json to $main (fix its 'captures' path)" }
 if (-not (Test-Path (Join-Path ([Environment]::GetEnvironmentVariable('DFILES_HOME', 'User')) 'config.json'))) { $todo += "copy dfiles config.json into DFILES_HOME, then: dfiles fetch" }
-$flowCfg = Join-Path $env:LOCALAPPDATA 'flow\config.json'
+$flowCfg = Join-Path ([Environment]::GetEnvironmentVariable('FLOW_HOME', 'User')) 'config.json'
 if (-not (Test-Path $flowCfg) -or -not ((Get-Content $flowCfg -Raw | ConvertFrom-Json).slots.PSObject.Properties.Name)) { $todo += "add this machine's own scratch places: flow slot s3 <placeId> (and add the id to servePlaceIds in default.project.json)" }
 
 if ($todo) { Write-Host "`nStill to do:" -ForegroundColor Yellow; $todo | ForEach-Object { Write-Host "  - $_" } }
