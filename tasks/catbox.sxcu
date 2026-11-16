@@ -1,0 +1,13 @@
+{
+  "Version": "15.0.0",
+  "Name": "Catbox",
+  "DestinationType": "ImageUploader, TextUploader, FileUploader",
+  "RequestMethod": "POST",
+  "RequestURL": "https://catbox.moe/user/api.php",
+  "Body": "MultipartFormData",
+  "Arguments": {
+    "reqtype": "fileupload"
+  },
+  "FileFormName": "fileToUpload",
+  "URL": "{response}"
+}
