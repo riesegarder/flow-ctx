@@ -9,6 +9,7 @@
   flow doctor                  (session) claim a free slot + preflight
   flow push                    (session) mirror this worktree onto its slot's stage + stamp
   flow release                 (session) free the slot when done
+  flow overrides [file] [--dry] apply MoveConfig overrides from the clipboard (or a file)
   flow status / where / wait / prune / check
 """
 import argparse
@@ -876,6 +877,18 @@ def cmd_check(a):
         sys.exit(1)
 
 
+def cmd_overrides(a):
+    root = toplevel()
+    lune = shutil.which("lune") or die("lune not found on PATH (rokit install)")
+    args = [a.file] if a.file else ["--clip"]
+    if a.dry:
+        args.append("--dry")
+    p = run([lune, "run", "tools/MoveConfig/applyoverrides", "--"] + args, cwd=root)
+    sys.stdout.write(p.stdout)
+    sys.stderr.write(p.stderr)
+    sys.exit(p.returncode)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="flow", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -925,6 +938,10 @@ def main():
     s.add_argument("files", nargs="*")
     s.add_argument("--base")
     s.set_defaults(fn=cmd_check)
+    s = sub.add_parser("overrides", help="apply MoveConfig designer overrides (JSON from the clipboard, or a file)")
+    s.add_argument("file", nargs="?")
+    s.add_argument("--dry", action="store_true", help="only report, change nothing")
+    s.set_defaults(fn=cmd_overrides)
     a = ap.parse_args()
     a.fn(a)
 

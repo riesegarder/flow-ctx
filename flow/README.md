@@ -32,6 +32,8 @@ flow wait [slot] [--timeout 600]       block until a Studio connects; exit 3 on 
 flow stamp                             write a fresh src/Modules/Shared/FlowStamp.txt (git-excluded); reading the
                                        StringValue back in Studio proves the Rojo sync is live, not stale
 flow check [files] [--base REF]        stylua --check + house-rule scan of added lines; exit 1 on errors
+flow overrides [file] [--dry]          apply MoveConfig designer overrides (tools/MoveConfig/applyoverrides);
+                                       reads the JSON from the clipboard unless a file is given
 ```
 
 The Studio side is `DevTest` (`src/Modules/Server/DevTest`, Studio-only): specs per moveset in `Specs/`, triggered with `workspace:SetAttribute("DevTestRun", "Zoro")`, results in `[DevTest]` output lines and the `DevTestResult` attribute.
