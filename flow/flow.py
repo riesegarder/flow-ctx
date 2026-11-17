@@ -318,8 +318,77 @@ def serve(slot, sinfo, wt, main):
 def cmd_down(a):
     user_only("down")
     cfg = config()
+    if a.all or a.slot == "all":
+        if a.all and a.slot and a.slot != "all":
+            die("--all stops every slot; it takes no slot name")
+        names = list(dict.fromkeys(list(cfg["slots"]) + list(state())))  # also servers whose slot left the config
+        stopped = [n for n in names if stop_slot(n)]
+        print(f"stopped {', '.join(stopped)}" if stopped else "nothing was running")
+        return
     slot, _ = pick_slot(cfg, a.slot)
     print(f"stopped {slot}" if stop_slot(slot) else f"{slot} was not running")
+
+
+def pull_main(main):
+    """Fast-forward local main to origin/main. Returns False (and changes nothing) when it can't."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        p = subprocess.run(["git", "fetch", "--quiet", "origin", "main"], cwd=main, capture_output=True,
+                           text=True, timeout=60, env=env, creationflags=NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        p = None
+    if not p or p.returncode != 0:
+        print("could not fetch origin (offline or no access)")
+        return False
+    behind, ahead = count(main, "main..origin/main"), count(main, "origin/main..main")
+    if not behind:
+        print("local main already has everything on origin/main")
+        return True
+    if ahead:
+        print(f"local main has {ahead} unpushed commit(s) and is {behind} behind origin/main: diverged, "
+              f"so no fast-forward. Merge or rebase by hand in {main}, then run this again.")
+        return False
+    branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=main).stdout.strip()
+    if branch != "main":
+        print(f"the main checkout is on '{branch}', not main: can't fast-forward. Switch to main first.")
+        return False
+    m = run(["git", "merge", "--ff-only", "origin/main"], cwd=main)
+    if m.returncode != 0:
+        print(f"fast-forward failed (uncommitted changes in the way?): {m.stdout}{m.stderr}")
+        return False
+    print(f"local main fast-forwarded by {behind} commit(s)")
+    return True
+
+
+def cmd_restart(a):
+    user_only("update" if a.pull else "restart")
+    cfg = config()
+    main = main_checkout(Path.cwd())
+    if a.pull and not pull_main(main):
+        die("nothing was stopped. Fix main first, or use `flow restart` to restart without pulling.", 2)
+    st = state()
+    if a.all:
+        targets = list(cfg["slots"])
+    else:
+        targets = [n for n, i in st.items() if n in cfg["slots"] and pid_alive(i["pid"])]
+    if not targets:
+        print("no servers running; nothing to restart. (`flow up --all` starts every slot)")
+        return
+    done = []
+    for slot in targets:
+        sinfo = cfg["slots"][slot]
+        prev = st.get(slot, {}).get("worktree")
+        wt = Path(prev) if prev and Path(prev).exists() else main / ".claude" / "worktrees" / stage_name(slot)
+        if not wt.exists():
+            run(["git", "worktree", "add", "--detach", str(wt), "main"], cwd=main, check=True)
+            print(f"stage created: {wt}")
+        print(f"--- {slot} ({sinfo['label']})")
+        serve(slot, sinfo, wt, main)
+        done.append(slot)
+    print()
+    print("reconnect Studio on each restarted slot; sessions then `flow push` again to refresh the stamp")
+    if not a.quiet:
+        notify("flow: reconnect Studio", ", ".join(cfg["slots"][s]["label"] for s in done))
 
 
 def slot_report(cfg, slot):
@@ -908,9 +977,17 @@ def main():
     s = sub.add_parser("release", help="free this worktree's Studio slot for other sessions")
     s.add_argument("--slot", help="free a given slot (user only)")
     s.set_defaults(fn=cmd_release)
-    s = sub.add_parser("down")
+    s = sub.add_parser("down", help="stop a slot's server, or every server with `down all`")
     s.add_argument("slot", nargs="?")
+    s.add_argument("--all", action="store_true", help="stop every slot's server")
     s.set_defaults(fn=cmd_down)
+
+    for name, pull, text in (("restart", False, "restart the running servers (all slots with --all)"),
+                             ("update", True, "pull origin/main into local main, then restart the running servers")):
+        s = sub.add_parser(name, help=text)
+        s.add_argument("--all", action="store_true", help="restart every slot, not only the running ones")
+        s.add_argument("--quiet", action="store_true", help="no toast notification")
+        s.set_defaults(pull=pull, fn=cmd_restart)
     s = sub.add_parser("status")
     s.set_defaults(fn=cmd_status)
     s = sub.add_parser("prune", help="list (default) or remove stale worktrees; the served one is always kept")

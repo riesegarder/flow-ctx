@@ -19,8 +19,11 @@ flow doctor [--slot s]                 (sessions) claim a free slot (connected S
 flow push                              (sessions) mirror this worktree, HEAD + uncommitted edits, onto its slot's stage + stamp;
                                        rebases onto local main first, refuses if that conflicts (never stages old code)
 flow release [--slot s]                (sessions) free this worktree's slot; --slot frees any slot (yours only)
-flow down [slot]                       stop that slot's rojo server
-                                       (up and down are yours only: they refuse inside agent shells)
+flow down [slot | all]                 stop that slot's rojo server; `down all` (or --all) stops every one
+flow restart [--all]                   restart the running servers on their current stage (--all: every slot)
+flow update [--all]                    fast-forward local main to origin/main, then restart the running servers;
+                                       stops nothing if main can't fast-forward (diverged, dirty, off main)
+                                       (up, down, restart, update are yours only: they refuse inside agent shells)
 flow prune [--yes] [--branches] [--dirty] [--keep n ...] [--older-than 3]
                                        list stale worktrees (dry run), --yes removes them (yours only).
                                        Never loses work: served + recently active ones are kept, dirty ones are
