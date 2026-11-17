@@ -282,6 +282,7 @@ def serve(slot, sinfo, wt, main):
         r = run(["cmd", "/c", "mklink", "/J", str(dst), str(src)])
         print(f"linked {pkg}" if r.returncode == 0 else f"could not link {pkg}: {r.stdout}{r.stderr}")
 
+    regen_blink(wt)
     sm = run(["rojo", "sourcemap", "default.project.json", "-o", "sourcemap.json"], cwd=wt)
     if sm.returncode != 0:
         print(f"sourcemap failed (continuing): {sm.stderr.strip()}")
@@ -555,7 +556,7 @@ def cmd_doctor(a):
          f"ask the user to run `flow up --slot {slot}` with no name")
     line(running and n > 0, f"Studio ({sinfo['label']}) connected to it",
          f"ask the user to press Connect in {sinfo['label']}; `flow wait` in the background")
-    for tool in ("stylua", "rojo", "git"):
+    for tool in ("stylua", "rojo", "blink", "git"):
         line(shutil.which(tool) is not None, f"{tool} on PATH")
     print(f"agent must also check: list_roblox_studios answers and lists place {sinfo['placeId']} ({sinfo['label']}). "
           "Use that studio_id for every Studio call this session, never another Studio. If the MCP is down, tell the user now.")
@@ -737,6 +738,33 @@ def mirror(src, dst):
     return head, copied, deleted
 
 
+def blink_outputs(tree):
+    text = (tree / "network.blink").read_text(encoding="utf-8")
+    return [tree / m for m in re.findall(r'option\s+\w+Output\s*=\s*"([^"]+)"', text)]
+
+
+def regen_blink(tree):
+    """Regenerate the Blink networking files from network.blink so they always match the schemas."""
+    tree = Path(tree)
+    if not (tree / "network.blink").exists():
+        return
+    if not shutil.which("blink"):
+        print("WARNING: blink not on PATH (rokit install): networking files NOT regenerated, may be stale")
+        return
+    outs = blink_outputs(tree)
+
+    def content(o):  # git checks files out as CRLF, blink writes LF: compare without line endings
+        return o.read_bytes().replace(b"\r\n", b"\n") if o.exists() else None
+
+    before = [content(o) for o in outs]
+    r = run(["blink", "network.blink"], cwd=tree)
+    if r.returncode != 0:
+        print(f"WARNING: blink failed, networking files may be stale:\n{(r.stdout + r.stderr).strip()[:600]}")
+        return
+    changed = [o.name for o, b in zip(outs, before) if content(o) != b]
+    print(f"blink: regenerated {', '.join(changed)}" if changed else "blink: networking files up to date")
+
+
 def cmd_push(a):
     src = toplevel()
     if not same_path(src, main_checkout()) and not is_stage(src):
@@ -761,6 +789,7 @@ def cmd_push(a):
     else:
         head, copied, deleted = mirror(src, dst)
         print(f"pushed {src.name} @ {head[:7]} to {dst.name} ({copied} uncommitted file(s) copied, {deleted} deleted)")
+    regen_blink(dst)
     print(f"Studio: {sinfo['label']}, placeId {sinfo['placeId']} (pick that studio_id)")
     write_stamp(dst, src)
 

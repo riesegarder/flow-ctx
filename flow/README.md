@@ -10,17 +10,19 @@ its own worktree onto that slot's stage, so Studio never has to reconnect betwee
 flow slot <name> <placeId> [--label "scratch 3"] [--port N]
                                        add/update a slot (port defaults to the next free one)
 flow up [--slot s2 | --all] [--quiet]  fetch origin and warn if local main is behind origin/main (pull first), then
-                                       serve the slot's stage: Packages links, sourcemap, rojo serve, then
+                                       serve the slot's stage: Packages links, blink network.blink, sourcemap, rojo serve, then
                                        "setup ok, port N. Connect Studio...". Once per slot; you connect once.
                                        (flow up <name> serves a specific worktree instead; push then refuses.)
 flow doctor [--slot s]                 (sessions) claim a free slot (connected Studios first) + preflight; rebases the
                                        session branch onto local main when it's behind (the app branches new
                                        worktrees from origin/main, so unpushed main commits would be missing)
 flow push                              (sessions) mirror this worktree, HEAD + uncommitted edits, onto its slot's stage + stamp;
-                                       rebases onto local main first, refuses if that conflicts (never stages old code)
+                                       rebases onto local main first, refuses if that conflicts (never stages old code);
+                                       regenerates the Blink networking files on the stage (blink network.blink)
 flow release [--slot s]                (sessions) free this worktree's slot; --slot frees any slot (yours only)
 flow down [slot | all]                 stop that slot's rojo server; `down all` (or --all) stops every one
-flow restart [--all]                   restart the running servers on their current stage (--all: every slot)
+flow restart [--all]                   restart the running servers on their current stage (--all: every slot);
+                                       up, restart and update all regenerate Blink before serving
 flow update [--all]                    fast-forward local main to origin/main, then restart the running servers;
                                        stops nothing if main can't fast-forward (diverged, dirty, off main)
                                        (up, down, restart, update are yours only: they refuse inside agent shells)
