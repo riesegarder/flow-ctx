@@ -13,6 +13,7 @@
   flow status / where / wait / prune / check
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -113,6 +114,7 @@ def sync_with_main(tree):
     if n == 0:
         return True, "branch has everything in local main"
     before = run(["git", "rev-parse", "--short", "HEAD"], cwd=tree).stdout.strip()
+    old = own_commits(tree)
     p = run(["git", "rebase", "--autostash", "main"], cwd=tree)
     out = p.stdout + p.stderr
     if p.returncode != 0:
@@ -121,7 +123,15 @@ def sync_with_main(tree):
                        "(aborted, nothing changed)")
     after = run(["git", "rev-parse", "--short", "HEAD"], cwd=tree).stdout.strip()
     note = " (autostash had conflicts: check `git stash list`)" if "conflict" in out.lower() else ""
-    return True, f"branch was {n} commit(s) behind local main: rebased onto main ({before} -> {after}){note}"
+    new = {subj: h for h, subj in own_commits(tree)}
+    hashes = "".join(f"\n       {h} -> {new.get(subj, 'already in main')}  {subj}" for h, subj in old)
+    return True, f"branch was {n} commit(s) behind local main: rebased onto main ({before} -> {after}){note}{hashes}"
+
+
+def own_commits(tree):
+    """[(short hash, subject)] of this branch's commits that main lacks, oldest first."""
+    p = run(["git", "log", "--reverse", "--format=%h %s", "main..HEAD"], cwd=tree)
+    return [tuple(l.split(" ", 1)) if " " in l else (l, "") for l in p.stdout.splitlines() if l.strip()]
 
 
 def notify(title, msg):
@@ -274,25 +284,74 @@ def cmd_up(a):
         notify("flow: connect Studio", names)
 
 
-def serve(slot, sinfo, wt, main):
-    for pkg in ("Packages", "ServerPackages"):
-        src, dst = main / pkg, wt / pkg
-        if wt == main or dst.exists() or not src.exists():
-            continue
-        r = run(["cmd", "/c", "mklink", "/J", str(dst), str(src)])
-        print(f"linked {pkg}" if r.returncode == 0 else f"could not link {pkg}: {r.stdout}{r.stderr}")
+PKG_DIRS = ("Packages", "ServerPackages", "DevPackages")
 
+
+def wally_mark(tree):
+    """Per-worktree file (in its git dir, never in Packages/) holding the wally hash it was installed from."""
+    d = Path(run(["git", "rev-parse", "--git-dir"], cwd=tree).stdout.strip())
+    return (d if d.is_absolute() else tree / d) / "flow-wally"
+
+
+def wally_hash(tree):
+    h = hashlib.sha1()
+    for name in ("wally.toml", "wally.lock"):
+        p = tree / name
+        if p.exists():
+            h.update(p.read_bytes().replace(b"\r\n", b"\n"))
+    return h.hexdigest()
+
+
+def packages_current(tree):
+    pk = tree / "Packages"
+    mark = wally_mark(tree)
+    return (pk.is_dir() and not pk.is_junction() and mark.exists()
+            and mark.read_text(encoding="utf-8").strip() == wally_hash(tree))
+
+
+def setup(tree):
+    """Real installs, no links: rokit tools, wally packages (only when wally.toml/lock changed),
+    sourcemap (every time), then package types. Returns (ok, message).
+    Never call it on a tree a running rojo serves: reinstalling breaks rojo's sync of the package folders."""
+    remove_junctions(tree)
+    notes = []
+    r = run(["rokit", "install"], cwd=tree)
+    if r.returncode != 0:
+        return False, f"rokit install failed: {(r.stdout + r.stderr).strip()[-300:]}"
+    want = wally_hash(tree)
+    mark = wally_mark(tree)
+    installed = False
+    if not packages_current(tree):
+        r = run(["wally", "install"], cwd=tree)
+        if r.returncode != 0:
+            return False, f"wally install failed: {(r.stdout + r.stderr).strip()[-300:]}"
+        installed = True
+        notes.append("wally install")
+    r = run(["rojo", "sourcemap", "default.project.json", "-o", "sourcemap.json"], cwd=tree)
+    if r.returncode != 0:
+        return False, f"rojo sourcemap failed: {(r.stdout + r.stderr).strip()[-300:]}"
+    notes.append("sourcemap")
+    if installed:
+        dirs = [f"{d}/" for d in PKG_DIRS if (tree / d).is_dir()]
+        r = run(["wally-package-types", "--sourcemap", "sourcemap.json"] + dirs, cwd=tree)
+        if r.returncode != 0:
+            return False, f"wally-package-types failed: {(r.stdout + r.stderr).strip()[-300:]}"
+        mark.write_text(want, encoding="utf-8")  # only after every step, so a failed run retries next time
+        notes.append("package types")
+    return True, "setup: " + ", ".join(notes)
+
+
+def serve(slot, sinfo, wt, main):
+    if stop_slot(slot):  # before setup: rojo stops syncing package folders that are reinstalled under it
+        print(f"stopped the previous server on {slot}")
     regen_blink(wt)
-    sm = run(["rojo", "sourcemap", "default.project.json", "-o", "sourcemap.json"], cwd=wt)
-    if sm.returncode != 0:
-        print(f"sourcemap failed (continuing): {sm.stderr.strip()}")
+    ok, msg = setup(wt)
+    print(msg if ok else f"setup failed (continuing): {msg}")
 
     proj = load_json(wt / "default.project.json", {})
     if sinfo["placeId"] not in proj.get("servePlaceIds", []):
         print(f"WARNING: place {sinfo['placeId']} is not in servePlaceIds, Studio will refuse to sync")
 
-    if stop_slot(slot):
-        print(f"stopped the previous server on {slot}")
     port = sinfo["port"]
     if listening(port):
         die(f"port {port} is used by something that is not a flow server. free it or change the slot port in {CONFIG}")
@@ -556,8 +615,10 @@ def cmd_doctor(a):
          f"ask the user to run `flow up --slot {slot}` with no name")
     line(running and n > 0, f"Studio ({sinfo['label']}) connected to it",
          f"ask the user to press Connect in {sinfo['label']}; `flow wait` in the background")
-    for tool in ("stylua", "rojo", "blink", "git"):
-        line(shutil.which(tool) is not None, f"{tool} on PATH")
+    for tool in ("stylua", "rojo", "git", "blink", "rokit", "wally", "luau-lsp"):
+        line(shutil.which(tool) is not None, f"{tool} on PATH", "run `rokit install` in the repo")
+    good, msg = setup(tree)
+    line(good, msg, "fix the install error above, then doctor again")
     print(f"agent must also check: list_roblox_studios answers and lists place {sinfo['placeId']} ({sinfo['label']}). "
           "Use that studio_id for every Studio call this session, never another Studio. If the MCP is down, tell the user now.")
     print("when the session's work is done: `flow release`")
@@ -789,6 +850,10 @@ def cmd_push(a):
     else:
         head, copied, deleted = mirror(src, dst)
         print(f"pushed {src.name} @ {head[:7]} to {dst.name} ({copied} uncommitted file(s) copied, {deleted} deleted)")
+        # never reinstall under a running rojo: wally recreates the package folders and rojo stops syncing them
+        if not packages_current(dst):
+            die(f"the stage's packages don't match this push's wally.toml/wally.lock (or are still links). "
+                f"Ask the user to run `flow up --slot {slot}` (installs, then restarts rojo), then push again.", 2)
     regen_blink(dst)
     print(f"Studio: {sinfo['label']}, placeId {sinfo['placeId']} (pick that studio_id)")
     write_stamp(dst, src)
@@ -822,7 +887,58 @@ def write_stamp(root, src):
 # ---------------------------------------------------------------- check
 
 GENERATED = ("Packages/", "ServerPackages/", "sourcemap.json", "BlinkClient.luau", "BlinkServer.luau")
+SERVER_ONLY = r"\bPrivateServerId\b|\bPrivateServerOwnerId\b|GetService\(\"(DataStoreService|MessagingService)\"\)"
 FIND = []
+
+
+def luau_defs():
+    """Roblox type definitions for luau-lsp: FLOW_LUAU_DEFS, else the newest file the editor extension keeps
+    up to date (old ones stop parsing when luau-lsp updates)."""
+    env = os.environ.get("FLOW_LUAU_DEFS")
+    if env:
+        return Path(env) if Path(env).exists() else None
+    appdata = Path(os.environ.get("APPDATA") or Path.home())
+    found = []
+    for editor in ("Code", "Cursor", "Code - Insiders"):
+        found += (appdata / editor / "User" / "globalStorage" / "johnnymorganz.luau-lsp").glob("globalTypes*.d.luau")
+    return max(found, key=lambda p: p.stat().st_mtime) if found else None
+
+
+DIAG = re.compile(r"^(?P<path>.+?\.luau)(?: \[[^\]]*\])?\((?P<line>\d+),\d+\): (?P<kind>\w+): (?P<msg>.*)$")
+
+
+def type_check(root, luau, added_by_file):
+    """luau-lsp on the changed files; only diagnostics on added lines count. Returns a status line."""
+    lsp = shutil.which("luau-lsp")
+    if not lsp:
+        return "type check skipped: luau-lsp not on PATH (rokit install)"
+    defs = luau_defs()
+    if not defs:
+        return "type check skipped: no Roblox definitions (open the repo in VS Code with luau-lsp, or set FLOW_LUAU_DEFS)"
+    p = run([lsp, "analyze", "--sourcemap=sourcemap.json", f"--definitions={defs}", "--platform=roblox"] + luau, cwd=root)
+    out = p.stdout + p.stderr
+    if "Failed to read definitions file" in out:
+        return f"type check skipped: {defs.name} doesn't parse with this luau-lsp (update the editor extension)"
+    wanted = {f.replace("\\", "/"): f for f in luau}
+    diags, cur = [], None
+    for raw in out.splitlines():
+        m = DIAG.match(raw)
+        if m:
+            path = m.group("path").replace("\\", "/")
+            path = os.path.relpath(path, root).replace("\\", "/") if os.path.isabs(path) else path
+            cur = [path, int(m.group("line")), m.group("kind"), m.group("msg")]
+            diags.append(cur)
+        elif cur and raw[:1] in ("\t", " "):
+            cur[3] += " " + raw.strip()
+        else:
+            cur = None
+    shown = 0
+    for path, ln, kind, msg in diags:
+        if path not in wanted or ln not in added_by_file.get(wanted[path], {}):
+            continue
+        finding("ERROR" if kind == "TypeError" else "WARN", path, ln, f"type:{kind}", msg[:300])
+        shown += 1
+    return f"type check: {len(luau)} file(s) analyzed, {shown} finding(s) on changed lines"
 
 
 def finding(sev, path, line, rule, msg):
@@ -872,6 +988,11 @@ def scan_file(root, base, path, text, added, server_names):
             continue
         if not logger and re.search(r"(?<![\w.:])(print|warn)\(", line):
             finding("ERROR", path, ln, "output", "use prefixedlogger, not print/warn")
+        if re.search(r":LoadCharacter(Async)?\(", line) and not path.endswith("/SpawnServer.luau"):
+            finding("ERROR", path, ln, "spawn", "load characters with SpawnServer.load / SpawnServer.choose")
+        if "/Shared/" in path and re.search(SERVER_ONLY, line) and not re.search(r"IsServer|isServer", line):
+            finding("WARN", path, ln, "server-only",
+                    "server-only API in a shared module; guard it with RunService:IsServer() (clients warn or error)")
         if is_moveset:
             if re.search(r"\bc:(attacking|noCancel|canmove)\((?!\s*\))", line):
                 finding("WARN" if is_default else "ERROR", path, ln, "hand-set-state",
@@ -947,9 +1068,16 @@ def cmd_check(a):
     for p in (root / "src/Modules/Server/Movesets").rglob("*.luau"):
         server_names.update(re.findall(r':d\("(\w+)"', p.read_text(encoding="utf-8", errors="replace")))
 
+    added_by_file = {}
     for f in luau:
         text = (root / f).read_text(encoding="utf-8", errors="replace")
-        scan_file(root, base, f, text, added_lines(root, base, f), server_names)
+        added_by_file[f] = added_lines(root, base, f)
+        scan_file(root, base, f, text, added_by_file[f], server_names)
+
+    types = "type check skipped: no luau files changed"
+    if luau:
+        ok, msg = setup(root)
+        types = type_check(root, luau, added_by_file) if ok else f"type check skipped: {msg}"
 
     style = []
     if luau:
@@ -970,7 +1098,8 @@ def cmd_check(a):
     errs = sum(1 for f in FIND if f[0] == "ERROR")
     warns = len(FIND) - errs
     print(f"checked {len(files)} files ({len(luau)} luau) against {base[:10]}: {errs} errors, {warns} warnings")
-    print("not covered: type checking (luau-lsp), behavior, feel, VFX")
+    print(types)
+    print("not covered: behavior, feel, VFX")
     if errs:
         sys.exit(1)
 
