@@ -69,7 +69,7 @@ Every wait (Trello calls, uploads, Discord posts, thumbnails, clipboard) shows a
 
 ## Token use
 
-Nothing in `tasks` calls an AI. Every command (pull, triage, feed, blocked, submit, ...) is free. The one place tokens come in is agent hand-off: the prompt is only copied to your clipboard, and the tool prints an orange `TOKENS` warning with the prompt's size, because pasting it into Claude Code or OpenCode spends that agent's tokens. Any future command that calls an AI will show the same banner with an estimate and ask before it runs.
+Nothing in `tasks` calls an AI. Every command (pull, triage, feed, blocked, submit, ...) is free. The one place tokens come in is agent hand-off: the prompt is only copied to your clipboard, and the tool prints an orange `TOKENS` warning with the prompt's size, because pasting it into Claude Code spends tokens. Any future command that calls an AI will show the same banner with an estimate and ask before it runs.
 
 ## Hours (`tasks hours`)
 

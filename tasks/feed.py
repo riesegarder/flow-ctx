@@ -611,14 +611,14 @@ def build_prompt(p, n, c):
 def hand_off(p, st, n):
     c = p.index["cards"][n]
     summary(p, st, n, c)
-    ch = ask("hand off to  [c]laude  [o]pencode  [s]kip (stay queued)  [b]ack to my list > ", "cosb")
+    ch = ask("hand off to  [c]laude  [s]kip (stay queued)  [b]ack to my list > ", "csb")
     if ch == "s":
         return
     if ch == "b":
         st.d["agent"].remove(n)
         st.d["today"].append(n)
         return
-    agent = "Claude Code" if ch == "c" else "OpenCode"
+    agent = "Claude Code"
     if c["list"] != p.cfg["start"]:
         guard(lambda: core.move(p, n, p.cfg["start"], None))
     st.d["started"].setdefault(n, stamp())
@@ -1303,7 +1303,7 @@ def started_hook(n):
 
 # ---------------------------------------------------------------- closing the loop on Discord
 def dfiles_db():
-    home = Path(os.environ.get("DFILES_HOME") or r"D:\opb\discord-files")
+    home = Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "opb" / "discord-files")
     db = home / "index.db"
     return sqlite3.connect(f"file:{db}?mode=ro", uri=True) if db.exists() else None
 

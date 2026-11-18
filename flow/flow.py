@@ -202,8 +202,8 @@ def stop_slot(slot):
 
 def user_only(cmd):
     # Restarting the server forces the user to reconnect Studio, so agents may not. isatty() can't tell
-    # (Windows reports NUL as a tty); agent shells carry these variables, OpenCode inherits them via the wrapper.
-    agent = any(os.environ.get(k) for k in ("CLAUDECODE", "AI_AGENT", "OPENCODE", "OPENCODE_SESSION"))
+    # (Windows reports NUL as a tty); agent shells carry these variables.
+    agent = any(os.environ.get(k) for k in ("CLAUDECODE", "AI_AGENT"))
     if agent and not os.environ.get("FLOW_ALLOW_AGENT"):
         die(f"`flow {cmd}` is a manual command for the user. Agents: don't start or stop servers; "
             "use `flow where` / `flow status`, and if nothing is served ask the user to run `flow up`.", 4)
