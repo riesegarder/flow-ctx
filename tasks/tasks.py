@@ -21,7 +21,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-TRELLO = shutil.which("trello") or r"C:\Tools\trello-cli\trello.exe"
+TRELLO = os.environ.get("TRELLO_CLI") or shutil.which("trello") or "trello"
 CONFIG = ".tasks.json"
 DEFAULTS = {
     "board": None,

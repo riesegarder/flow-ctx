@@ -3,9 +3,15 @@
 # and branches all use the same copy), drops old C:\Tools copies of the same tools from PATH,
 # and reports what is still missing. It never writes secrets.
 #
-#   powershell -ExecutionPolicy Bypass -File tools\cli\setup.ps1 [-DfilesHome D:\opb\discord-files]
+#   powershell -ExecutionPolicy Bypass -File tools\cli\setup.ps1 [-DfilesHome <path>] [-FlowHome <path>]
+#
+# Data paths are per device: D:\opb\... when the machine has a D: drive, else %LOCALAPPDATA%\opb\...
 
-param([string]$DfilesHome = 'D:\opb\discord-files', [string]$FlowHome = 'D:\opb\flow')
+param([string]$DfilesHome, [string]$FlowHome)
+
+$dataRoot = if (Test-Path 'D:\') { 'D:\opb' } else { Join-Path $env:LOCALAPPDATA 'opb' }
+if (-not $DfilesHome) { $DfilesHome = Join-Path $dataRoot 'discord-files' }
+if (-not $FlowHome) { $FlowHome = Join-Path $dataRoot 'flow' }
 
 $ErrorActionPreference = 'Stop'
 $main = (git -C $PSScriptRoot worktree list --porcelain | Select-Object -First 1) -replace '^worktree ', ''

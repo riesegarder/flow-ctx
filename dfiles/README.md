@@ -2,7 +2,7 @@
 
 Every file and link sent in your Discord server, searchable from the terminal, plus a list of where you were mentioned and still owe a reply. No AI, no dependencies beyond Python 3 and DiscordChatExporter (`C:\Tools\DCE-CLI`).
 
-Data lives in `D:\opb\discord-files` (override with `DFILES_HOME`): `index.db` (SQLite with full-text search), `files\<year-month>\<channel>\` (downloaded attachments), `config.json`.
+Data lives in `DFILES_HOME`, set per device (default `%LOCALAPPDATA%\opb\discord-files`): `index.db` (SQLite with full-text search), `files\<year-month>\<channel>\` (downloaded attachments), `config.json`.
 
 ## Trello attachments
 

@@ -1,7 +1,7 @@
 """dfiles: every file and link sent in your Discord server, searchable from the terminal,
 plus a list of where you were mentioned and still owe a reply.
 
-Data lives in DFILES_HOME (default D:\\opb\\discord-files):
+Data lives in DFILES_HOME, set per device (default %LOCALAPPDATA%\\opb\\discord-files):
   index.db      SQLite index (messages, files, links, mentions, full-text search)
   files\\        downloaded attachments, by month and channel
   config.json   which channels count (kinds), who "you" are, limits
@@ -31,12 +31,12 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-HOME = Path(os.environ.get("DFILES_HOME") or r"D:\opb\discord-files")
+HOME = Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "opb" / "discord-files")  # per-device, set DFILES_HOME
 DB_PATH = HOME / "index.db"
 CONFIG_PATH = HOME / "config.json"
 FILES = HOME / "files"
 RAW = HOME / "raw"
-DCE = shutil.which("dce") or r"C:\Tools\DCE-CLI\dce.exe"
+DCE = os.environ.get("DCE_PATH") or shutil.which("dce") or "dce"
 API = "https://discord.com/api/v10"
 UA = "DiscordBot (https://github.com/dfiles, 1.0)"
 

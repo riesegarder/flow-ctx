@@ -31,7 +31,7 @@ COMPLETE_ON_MOVE = {"done": True, "for review": True, "in progress": False}
 
 # ---------------------------------------------------------------- reading the archive
 def dfiles_home():
-    return Path(os.environ.get("DFILES_HOME") or r"D:\opb\discord-files")
+    return Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "opb" / "discord-files")
 
 
 def utc_now():
