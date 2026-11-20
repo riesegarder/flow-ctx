@@ -1,17 +1,16 @@
-# One-time setup of the wanted-opb CLIs (tasks, dfiles, flow) on a Windows machine.
+# One-time setup of the wanted-opb CLIs (tasks, dfiles) on a Windows machine. flow comes from rokit (rokit.toml).
 # Safe to re-run. Puts the MAIN checkout's tools/cli folders on the user PATH (so worktrees
 # and branches all use the same copy), drops old C:\Tools copies of the same tools from PATH,
 # and reports what is still missing. It never writes secrets.
 #
-#   powershell -ExecutionPolicy Bypass -File tools\cli\setup.ps1 [-DfilesHome <path>] [-FlowHome <path>]
+#   powershell -ExecutionPolicy Bypass -File tools\cli\setup.ps1 [-DfilesHome <path>]
 #
 # Data paths are per device: D:\opb\... when the machine has a D: drive, else %LOCALAPPDATA%\opb\...
 
-param([string]$DfilesHome, [string]$FlowHome)
+param([string]$DfilesHome)
 
 $dataRoot = if (Test-Path 'D:\') { 'D:\opb' } else { Join-Path $env:LOCALAPPDATA 'opb' }
 if (-not $DfilesHome) { $DfilesHome = Join-Path $dataRoot 'discord-files' }
-if (-not $FlowHome) { $FlowHome = Join-Path $dataRoot 'flow' }
 
 $ErrorActionPreference = 'Stop'
 $main = (git -C $PSScriptRoot worktree list --porcelain | Select-Object -First 1) -replace '^worktree ', ''
@@ -21,10 +20,10 @@ if (-not (Test-Path (Join-Path $cli 'tasks\tasks.py'))) {
     exit 1
 }
 
-# PATH: our three tools + the third-party CLIs they call, old C:\Tools copies of ours removed
-$want = @('tasks', 'dfiles', 'flow' | ForEach-Object { Join-Path $cli $_ })
+# PATH: our two tools + the third-party CLIs they call, old C:\Tools copies of ours and the old flow folder removed
+$want = @('tasks', 'dfiles' | ForEach-Object { Join-Path $cli $_ })
 $extra = @('C:\Tools\trello-cli', 'C:\Tools\DCE-CLI') | Where-Object { Test-Path $_ }
-$old = @('C:\Tools\tasks', 'C:\Tools\dfiles', 'C:\Tools\flow')
+$old = @('C:\Tools\tasks', 'C:\Tools\dfiles', 'C:\Tools\flow', (Join-Path $cli 'flow'))
 $path = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ -and ($old -notcontains $_.TrimEnd('\')) }
 foreach ($p in $want + $extra) { if ($path -notcontains $p) { $path += $p } }
 [Environment]::SetEnvironmentVariable('Path', ($path -join ';'), 'User')
@@ -35,11 +34,6 @@ if (-not [Environment]::GetEnvironmentVariable('DFILES_HOME', 'User')) {
     Write-Host "DFILES_HOME set to $DfilesHome"
 }
 New-Item -ItemType Directory -Force ([Environment]::GetEnvironmentVariable('DFILES_HOME', 'User')) | Out-Null
-if (-not [Environment]::GetEnvironmentVariable('FLOW_HOME', 'User')) {
-    [Environment]::SetEnvironmentVariable('FLOW_HOME', $FlowHome, 'User')
-    Write-Host "FLOW_HOME set to $FlowHome"
-}
-New-Item -ItemType Directory -Force ([Environment]::GetEnvironmentVariable('FLOW_HOME', 'User')) | Out-Null
 
 # Report what's still missing
 $todo = @()
@@ -51,8 +45,7 @@ foreach ($v in 'TRELLO_API_KEY', 'TRELLO_TOKEN', 'TASKS_DISCORD_BOT_TOKEN') {
 }
 if (-not (Test-Path (Join-Path $main '.tasks.json'))) { $todo += "copy .tasks.json to $main (fix its 'captures' path)" }
 if (-not (Test-Path (Join-Path ([Environment]::GetEnvironmentVariable('DFILES_HOME', 'User')) 'config.json'))) { $todo += "copy dfiles config.json into DFILES_HOME, then: dfiles fetch" }
-$flowCfg = Join-Path ([Environment]::GetEnvironmentVariable('FLOW_HOME', 'User')) 'config.json'
-if (-not (Test-Path $flowCfg) -or -not ((Get-Content $flowCfg -Raw | ConvertFrom-Json).slots.PSObject.Properties.Name)) { $todo += "add this machine's own scratch places: flow slot s3 <placeId> (and add the id to servePlaceIds in default.project.json)" }
+if (-not (Get-Command flow -ErrorAction SilentlyContinue)) { $todo += "rokit install (flow comes from rokit.toml)" }
 
 if ($todo) { Write-Host "`nStill to do:" -ForegroundColor Yellow; $todo | ForEach-Object { Write-Host "  - $_" } }
 else { Write-Host "`nAll set." -ForegroundColor Green }
