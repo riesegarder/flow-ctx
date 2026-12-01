@@ -1303,8 +1303,7 @@ def started_hook(n):
 
 # ---------------------------------------------------------------- closing the loop on Discord
 def dfiles_db():
-    home = Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "opb" / "discord-files")
-    db = home / "index.db"
+    db = core.dfiles_home() / "index.db"
     return sqlite3.connect(f"file:{db}?mode=ro", uri=True) if db.exists() else None
 
 

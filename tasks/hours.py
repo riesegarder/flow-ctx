@@ -35,9 +35,8 @@ def api_get(path, token):
 
 
 def guild_id():
-    home = os.environ.get("DFILES_HOME") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "opb", "discord-files")
     try:
-        return json.load(open(os.path.join(home, "config.json"), encoding="utf-8-sig"))["guild"]
+        return json.load(open(core.dfiles_home() / "config.json", encoding="utf-8-sig"))["guild"]
     except (OSError, KeyError, ValueError):
         core.die("could not read the guild id from dfiles' config.json (run `dfiles fetch` once)")
 

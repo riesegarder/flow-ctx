@@ -45,6 +45,14 @@ def die(msg, code=1):
     sys.exit(code)
 
 
+def dfiles_home():
+    """Same lookup as dfiles: nearest .dfiles file (holds the data folder), else DFILES_HOME, else the default."""
+    for d in (Path.cwd(), *Path.cwd().parents):
+        if (d / ".dfiles").is_file():
+            return Path((d / ".dfiles").read_text(encoding="utf-8-sig").strip())
+    return Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "opb" / "discord-files")
+
+
 # ---------------------------------------------------------------- spinner / status line
 _VT = False
 

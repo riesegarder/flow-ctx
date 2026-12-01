@@ -31,7 +31,16 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-HOME = Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "opb" / "discord-files")  # per-device, set DFILES_HOME
+
+def find_home():
+    """Nearest .dfiles file up from the current folder (one line: the data folder) picks a per-project archive."""
+    for d in (Path.cwd(), *Path.cwd().parents):
+        if (d / ".dfiles").is_file():
+            return Path((d / ".dfiles").read_text(encoding="utf-8-sig").strip())
+    return Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "opb" / "discord-files")
+
+
+HOME = find_home()
 DB_PATH = HOME / "index.db"
 CONFIG_PATH = HOME / "config.json"
 FILES = HOME / "files"

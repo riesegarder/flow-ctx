@@ -4,6 +4,8 @@ Every file and link sent in your Discord server, searchable from the terminal, p
 
 Data lives in `DFILES_HOME`, set per device (default `%LOCALAPPDATA%\opb\discord-files`): `index.db` (SQLite with full-text search), `files\<year-month>\<channel>\` (downloaded attachments), `config.json`.
 
+One archive is one Discord server. Another project gets its own archive from a `.dfiles` file in its root (untracked, one line: that archive's folder). `dfiles` and `tasks` use the nearest `.dfiles` up from the current folder before `DFILES_HOME`, so worktrees inside the project use it too.
+
 ## Trello attachments
 
 `dfiles fetch` also reads the Trello board set under `"trello": {"board": ...}` in `config.json` (needs `TRELLO_API_KEY` and `TRELLO_TOKEN`, the same ones `tasks` uses). Every card that has attachments, including Done and archived ones, is indexed: uploaded files are downloaded into the archive, pasted links become link items. Each file carries the card as context: title, list, labels, description, checklists and comments, so generic file names are found by what the card was about. Results show `trello/<list>` and the sender is whoever attached the file; `dfiles open N --msg` opens the card. Only cards changed since the last run are re-read; `dfiles trello` runs just this step (`--again` re-reads every card). Cards without attachments are not indexed.
