@@ -595,3 +595,15 @@ def cmd_from(a):
     if len(v.lines) <= 2:
         v.add("Nothing in this time window.")
     v.show()
+
+
+# ---------------------------------------------------------------- file
+def cmd_file(a):
+    import files
+
+    p, con = open_copy()
+    v = View(p, con)
+    ref = a.ref.lower().lstrip("f")
+    if not ref.isdigit():
+        die("ctx file takes a file number like f42 (`ctx find --files` lists them)")
+    files.show_file(v, int(ref), a)

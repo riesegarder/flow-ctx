@@ -108,6 +108,18 @@ def run(project, con, api, progress, full=False, now=None):
             "actions": new, "edited": edited, "deleted": deleted}
 
 
+def quick(project, con, api, progress, now=None):
+    """One call: are there board actions newer than the copy? Only then read the board again. None when nothing changed."""
+    row = con.execute("SELECT id FROM t_boards").fetchone()
+    newest = con.execute("SELECT MAX(date) FROM t_actions").fetchone()[0]
+    if not row or not newest:
+        return run(project, con, api, progress, now=now)
+    page = api.get(f"/boards/{row[0]}/actions", filter="all", limit=50, since=newest, fields="id")
+    if not any(not _known(con, a["id"]) for a in page):
+        return None
+    return run(project, con, api, progress, now=now)
+
+
 def _known(con, aid):
     return con.execute("SELECT 1 FROM t_actions WHERE id=?", (aid,)).fetchone() is not None
 

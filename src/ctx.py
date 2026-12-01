@@ -11,135 +11,13 @@ Settings: flow-ctx.json in the repo (committed). The copy: .flow-ctx/ at the mai
 """
 import argparse
 import getpass
-import json
-import os
 import re
 import sys
-import time
-from datetime import datetime, timezone
 
 import out
-from out import die, n, paint, plural
+from out import die, paint
 
 VERSION = "0.2.0"
-
-
-def lock(project):
-    """One sync per project at a time; the OS drops the lock if the process dies."""
-    f = open(project.data / "sync.lock", "a+")
-    try:
-        f.seek(0)
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        die("another ctx sync is running for this project; it will be done shortly")
-    return f
-
-
-def cmd_sync(a):
-    import discord_sync
-    import net
-    import project as proj
-    import secret
-    import store
-    import trello_sync
-
-    p = proj.load()
-    do_discord = not a.trello and (a.discord or bool(p.discord.get("guild")))
-    do_trello = not a.discord and (a.trello or bool(p.trello.get("board")))
-    if not do_discord and not do_trello:
-        die('flow-ctx.json sets neither "discord": {"guild": ...} nor "trello": {"board": ...}; `ctx setup` helps')
-    p.ensure_data()
-    held = lock(p)
-    con = store.connect(p.db_path)
-    progress = out.Progress()
-    started = time.monotonic()
-    clients, lines, failed = [], [], []
-
-    if do_discord:
-        token = secret.bot_token(p.discord)
-        if not token:
-            die(secret.how_to_set(p.discord))
-        api = net.Discord(token)
-        clients.append(api)
-        row = con.execute("INSERT INTO syncs(source, started) VALUES ('discord', ?)", (now(),)).lastrowid
-        con.commit()
-        try:
-            s, name = discord_sync.run(p, con, api, progress, full=a.full)
-        except net.ApiError as e:
-            progress.done()
-            if e.status == 401:
-                die(f"Discord rejected the bot token (401). Save the current one with `ctx token set {p.discord.get('token') or '<name>'}`.")
-            failed.append(f"discord: {e}")
-            s = None
-        if s:
-            con.execute("UPDATE syncs SET finished=?, ok=?, summary=? WHERE id=?", (now(), 0 if s["errors"] else 1, json.dumps(s), row))
-            con.commit()
-            progress.done()
-            change = [f"{n(s['new'])} new messages"] + ([f"{n(s['edited'])} edited"] if s["edited"] else []) + (
-                [f"{n(s['deleted'])} deleted"] if s["deleted"] else [])
-            lines.append(f"{paint('discord', 'head')}  {name} · {plural(s['channels'], 'channel')}, {plural(s['threads'], 'thread')} · " + ", ".join(change))
-            if s["unreadable"]:
-                lines.append(paint(f"         not readable ({len(s['unreadable'])}): " + ", ".join(s["unreadable"][:8])
-                                   + (" ..." if len(s["unreadable"]) > 8 else "") + "  (`ctx setup` says what to grant)", "warn"))
-            for e in s["errors"][:5]:
-                lines.append(paint("         error: " + e, "bad"))
-            for x in s["notes"]:
-                lines.append(paint("         " + x, "dim"))
-
-    if do_trello:
-        key, tok = secret.trello("trello-key"), secret.trello("trello-token")
-        if not key or not tok:
-            die("no Trello key and token on this device: `ctx token set trello-key` and `ctx token set trello-token` "
-                "(get them at trello.com/power-ups/admin), or TRELLO_API_KEY and TRELLO_TOKEN")
-        api = net.Trello(key, tok)
-        clients.append(api)
-        row = con.execute("INSERT INTO syncs(source, started) VALUES ('trello', ?)", (now(),)).lastrowid
-        con.commit()
-        try:
-            s = trello_sync.safe_run(p, con, api, progress, full=a.full)
-        except net.ApiError as e:
-            progress.done()
-            if e.status == 401:
-                die("Trello rejected the key or token (401): save current ones with `ctx token set trello-key` / `trello-token`")
-            failed.append(f"trello: {e}")
-            s = None
-        if s:
-            con.execute("UPDATE syncs SET finished=?, ok=1, summary=? WHERE id=?", (now(), json.dumps(s), row))
-            con.commit()
-            progress.done()
-            parts = [f"{plural(s['cards'], 'card')} ({n(s['open'])} open)"]
-            parts += [f"{n(s['changed'])} changed"] if s["changed"] else []
-            parts += [f"{n(s['new_cards'])} new"] if s["new_cards"] else []
-            hist = [f"{n(s['actions'])} new actions"] + ([f"{n(s['edited'])} edited"] if s["edited"] else []) + (
-                [f"{n(s['deleted'])} comments deleted"] if s["deleted"] else [])
-            lines.append(f"{paint('trello', 'head')}   {s['board']} · " + ", ".join(parts) + " · " + ", ".join(hist))
-
-    import index
-
-    progress.update("grouping conversations")
-    index.refresh(con, p.config.get("conversation_gap_minutes"))
-    progress.done()
-    held.close()
-    calls = sum(c.calls for c in clients)
-    waited = sum(c.waited for c in clients)
-    print("\n".join(lines))
-    print(paint(f"synced in {time.monotonic() - started:.0f} s · {n(calls)} API calls"
-                + (f" · {waited:.0f} s waiting on rate limits" if waited >= 1 else ""), "dim"))
-    if failed:
-        die("; ".join(failed))
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat()
-
 
 def cmd_token(a):
     import project as proj
@@ -182,7 +60,8 @@ def parser():
     g = s.add_mutually_exclusive_group()
     g.add_argument("--discord", action="store_true", help="only Discord")
     g.add_argument("--trello", action="store_true", help="only Trello")
-    s.set_defaults(fn=cmd_sync)
+    s.add_argument("--no-files", action="store_true", help="skip downloading files and links this time")
+    s.set_defaults(fn=lambda a: __import__("live").cmd_sync(a))
     import timeparse
 
     def reading(name, help_, fn):
@@ -205,6 +84,11 @@ def parser():
     s.add_argument("--open", action="store_true", help="for a file: open it")
     s.add_argument("--folder", action="store_true", help="for a file: show it in Explorer")
     s.add_argument("--frames", type=int, nargs="?", const=6, help="for a video: save N stills (default 6) and list them")
+    s = reading("file", "a file's path and source (f42); --open, --folder, --frames N for stills from a video", "cmd_file")
+    s.add_argument("ref")
+    s.add_argument("--open", action="store_true", help="open it")
+    s.add_argument("--folder", action="store_true", help="show it in Explorer")
+    s.add_argument("--frames", type=int, nargs="?", const=6, help="save N stills from a video (default 6) and list them")
     s = reading("find", "search messages, cards, comments, files and saved links", "cmd_find")
     s.add_argument("words", nargs="+", help='words (all must match, prefixes count); "quoted phrase" for exact')
     s.add_argument("--from", dest="who", help="only this person")
@@ -222,6 +106,14 @@ def parser():
     s.add_argument("--limit", type=int, default=200, help="messages to show (default 200)")
     s.add_argument("--all", action="store_true")
     s.add_argument("--ids", action="store_true", help="show message ids")
+    s = sub.add_parser("watch", help="keep the copy live (started on its own by other commands; --stop, --status)")
+    s.add_argument("--stop", action="store_true", help="stop this project's watcher")
+    s.add_argument("--status", action="store_true", help="is it running")
+    s.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
+    s.set_defaults(fn=lambda a: __import__("live").cmd_watch(a))
+    s = sub.add_parser("pulse", help="one line on what changed since this agent's last turn (for a Claude Code hook)")
+    s.add_argument("--session", help="who is asking (the hook passes it on stdin)")
+    s.set_defaults(fn=lambda a: __import__("live").cmd_pulse(a))
     s = sub.add_parser("setup", help="what this repo and device still need")
     s.set_defaults(fn=lambda a: __import__("setup_check").main())
     s = sub.add_parser("token", help="the bot token and Trello keys on this device")

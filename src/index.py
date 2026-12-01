@@ -52,8 +52,9 @@ def refresh(con, gap_minutes=30):
     stats = con.execute("SELECT channel_id, COUNT(*), MAX(id) FROM d_messages GROUP BY channel_id").fetchall()
     kinds = dict(con.execute("SELECT id, type FROM d_channels").fetchall())
     grouped = dict(con.execute("SELECT id, grouped FROM d_channels").fetchall())
+    loose = {r[0] for r in con.execute("SELECT DISTINCT channel_id FROM d_messages WHERE convo IS NULL")}
     for cid, count, top in stats:
-        state = json.loads(grouped.get(cid) or "null")
+        state = None if cid in loose else json.loads(grouped.get(cid) or "null")
         if state and state["count"] == count and state["max"] == top:
             continue
         group_channel(con, cid, kinds.get(cid) in THREADS, gap * 60_000, state, count)

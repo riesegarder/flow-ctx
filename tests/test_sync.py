@@ -127,6 +127,14 @@ class DiscordSync(unittest.TestCase):
         old = [q for path, q in self.d.log if path == "/channels/10/messages"]
         self.assertEqual(len(old), 1, "general: one call for the new message, no history")
         self.assertNotIn("/channels/21/messages", [p for p, _ in self.d.log], "quiet archived thread is not read")
+        import index
+
+        index.refresh(self.con, 30)
+        before = self.con.execute("SELECT convo FROM d_messages WHERE id=?", (int(sid(1, 2)),)).fetchone()[0]
+        self.assertIsNotNone(before)
+        self.sync()  # reads the recent window again
+        self.assertEqual(self.con.execute("SELECT convo FROM d_messages WHERE id=?", (int(sid(1, 2)),)).fetchone()[0], before,
+                         "reading a message again keeps its conversation")
         s, _ = self.sync(full=True)
         self.assertEqual(s["deleted"], 1, "--full finds the old deletion")
 
@@ -135,6 +143,16 @@ class DiscordSync(unittest.TestCase):
         self.d.log.clear()
         self.sync(now=NOW + timedelta(days=30))
         self.assertEqual([p for p, _ in self.d.log if p.endswith("/messages")], [])
+
+    def test_quick_check_reads_only_changed_channels(self):
+        self.sync()
+        self.d.post(11, msg(sid(0, 7), 11, content="new art"))
+        self.d.log.clear()
+        api = net.Discord("TOKEN", send=self.d.send, sleep=self.sl.sleep, clock=self.sl.clock)
+        s, _ = discord_sync.run(self.p, self.con, api, out.Quiet(), now=NOW, quick=True)
+        self.assertEqual(s["new"], 1)
+        paths = [p for p, _ in self.d.log]
+        self.assertEqual(sorted(paths), sorted([f"/guilds/{GUILD}/channels", f"/guilds/{GUILD}/threads/active", "/channels/11/messages"]))
 
     def test_waits_out_rate_limits(self):
         self.d.rate_limit_once.add("/channels/10/messages")

@@ -31,6 +31,12 @@ def paint(text, style, stream=None):
     return f"\x1b[{SGR[style]}m{text}\x1b[0m"
 
 
+def plain(text):
+    import re
+
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+
 def n(x):
     return f"{x:,}"
 

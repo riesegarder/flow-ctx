@@ -88,7 +88,7 @@ def excluded_ids(channels, exclude):
 
 # ---------------------------------------------------------------- the sync
 class Sync:
-    def __init__(self, project, con, api, progress, full=False, now=None, workers=WORKERS):
+    def __init__(self, project, con, api, progress, full=False, now=None, workers=WORKERS, quick=False):
         self.project = project
         self.con = con
         self.api = api
@@ -96,6 +96,7 @@ class Sync:
         self.full = full
         self.now = now or datetime.now(timezone.utc)
         self.workers = workers
+        self.quick = quick and not full
         self.guild_id = str(project.discord.get("guild") or "")
         self.stop = threading.Event()
         self.local = threading.local()
@@ -129,17 +130,24 @@ class Sync:
             die('no Discord server set: add "discord": {"guild": "<server id>"} to flow-ctx.json (`ctx setup` helps)')
         api, g = self.api, self.guild_id
         self.progress.update("discord: reading the channel list")
-        me = api.get("/users/@me")
-        try:
-            guild = api.get(f"/guilds/{g}")
-        except net.ApiError as e:
-            if e.status in (403, 404):
-                die(f"the bot ({me.get('username')}) is not in Discord server {g}, or the id is wrong. `ctx setup` lists the servers it is in.")
-            raise
-        member = api.get(f"/guilds/{g}/members/{me['id']}")
+        con = self.con
+        known = [store.meta(con, "bot_user"), store.meta(con, "bot_member"), con.execute("SELECT raw FROM d_guild WHERE id=?", (int(g),)).fetchone()]
+        if self.quick and all(known):
+            # the quick check (watcher, before a read): roles and permissions as of the last normal sync
+            me, member, guild = json.loads(known[0]), json.loads(known[1]), json.loads(known[2][0])
+        else:
+            me = api.get("/users/@me")
+            try:
+                guild = api.get(f"/guilds/{g}")
+            except net.ApiError as e:
+                if e.status in (403, 404):
+                    die(f"the bot ({me.get('username')}) is not in Discord server {g}, or the id is wrong. `ctx setup` lists the servers it is in.")
+                raise
+            member = api.get(f"/guilds/{g}/members/{me['id']}")
+            store.set_meta(con, "bot_user", json.dumps(me))
+            store.set_meta(con, "bot_member", json.dumps(member))
         channels = api.get(f"/guilds/{g}/channels")
         active = api.get(f"/guilds/{g}/threads/active")
-        con = self.con
         con.execute("INSERT OR REPLACE INTO d_guild VALUES (?,?,?)", (int(g), guild.get("name"), json.dumps(guild)))
         self.guild_name = guild.get("name") or g
 
@@ -169,6 +177,8 @@ class Sync:
         parents = [c for c in channels if c["type"] in THREAD_PARENTS and str(c["id"]) not in skip and not missing(perms[str(c["id"])])]
         since = {str(c["id"]): None if self.full else store.meta(con, f"archived_listed:{c['id']}") for c in parents}
         self.progress.update(f"discord: listing archived threads in {len(parents)} channels")
+        if self.quick:
+            parents = []
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
             for got in pool.map(lambda c: self.archived(c, perms[str(c["id"])], since[str(c["id"])]), parents):
                 threads += got
@@ -189,7 +199,8 @@ class Sync:
             self.stats["threads"] += 1
         con.commit()
 
-        self.members()
+        if not self.quick:
+            self.members()
         work = self.plan()
         self.stats["todo"] = len(work)
         self.show()
@@ -283,7 +294,7 @@ class Sync:
             else:
                 if not r["backfill_done"]:
                     steps.append(("backfill", r["oldest_id"]))
-                if r["newest_id"] >= window:
+                if r["newest_id"] >= window and not self.quick:
                     steps.append(("forward", window))  # also catches edits and deletions in the window
                 elif last > r["newest_id"]:
                     steps.append(("forward", r["newest_id"]))
@@ -390,8 +401,12 @@ class Sync:
             ref = m.get("message_reference") or {}
             reply = num(ref.get("message_id")) if m.get("type") == REPLY else None
             con.execute(
-                """INSERT OR REPLACE INTO d_messages(id, channel_id, author_id, ts, edited_ts, type, content, reply_to,
-                     reply_channel, deleted, seen, raw) VALUES (?,?,?,?,?,?,?,?,?,0,?,?)""",
+                """INSERT INTO d_messages(id, channel_id, author_id, ts, edited_ts, type, content, reply_to,
+                     reply_channel, deleted, seen, raw) VALUES (?,?,?,?,?,?,?,?,?,0,?,?)
+                   ON CONFLICT(id) DO UPDATE SET channel_id=excluded.channel_id, author_id=excluded.author_id, ts=excluded.ts,
+                     edited_ts=excluded.edited_ts, type=excluded.type, content=excluded.content, reply_to=excluded.reply_to,
+                     reply_channel=excluded.reply_channel, deleted=0, seen=excluded.seen, raw=excluded.raw,
+                     files_done=CASE WHEN d_messages.raw IS excluded.raw THEN d_messages.files_done END""",
                 (mid, cid, num(a.get("id")), m.get("timestamp") or snowflake_time(mid).isoformat(), m.get("edited_timestamp"),
                  m.get("type"), m.get("content") or "", reply, num(ref.get("channel_id")) if reply else None, self.run_id, json.dumps(m)))
             index.index_message(con, mid, m)
@@ -403,8 +418,8 @@ class Sync:
         self.count("edited", edited)
 
 
-def run(project, con, api, progress, full=False, now=None, workers=WORKERS):
-    s = Sync(project, con, api, progress, full=full, now=now, workers=workers)
+def run(project, con, api, progress, full=False, now=None, workers=WORKERS, quick=False):
+    s = Sync(project, con, api, progress, full=full, now=now, workers=workers, quick=quick)
     try:
         return s.run(), s.guild_name
     except KeyboardInterrupt:

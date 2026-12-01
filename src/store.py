@@ -70,6 +70,11 @@ MIGRATIONS = [
     CREATE INDEX files_status ON files(status);
     CREATE VIRTUAL TABLE f_fts USING fts5(text, tokenize='unicode61 remove_diacritics 2');
     """,
+    """
+    ALTER TABLE d_messages ADD COLUMN files_done INTEGER;
+    ALTER TABLE files ADD COLUMN folder TEXT;
+    CREATE INDEX d_messages_files ON d_messages(files_done) WHERE files_done IS NULL;
+    """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

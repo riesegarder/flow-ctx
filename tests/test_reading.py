@@ -21,6 +21,8 @@ import trello_sync  # noqa: E402
 from fakes import GUILD, FakeDiscord, FakeTrello, msg  # noqa: E402
 from test_sync import make_project  # noqa: E402
 
+os.environ["CTX_OFFLINE"] = "1"  # no network and no watcher from the reading commands in tests
+os.environ["CTX_NO_WATCH"] = "1"
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
 
@@ -169,6 +171,21 @@ class Copy(unittest.TestCase):
         mine = self.run_ctx("from", "Yang", "--since", "1d")
         self.assertIn("wave 5", mine)
         self.assertNotIn("noted", mine)
+
+
+    def test_pulse(self):
+        import live
+
+        self.assertEqual(self.run_ctx("pulse", "--session", "s1"), "", "the first pulse only sets the baseline")
+        con = self.con
+        con.execute("INSERT INTO d_messages(id, channel_id, author_id, ts, content, raw) VALUES (?,?,?,?,?,?)",
+                    (int(sid(0, 9)), 10, 1, NOW.isoformat(), "one more thing", '{"content": "one more thing"}'))
+        con.commit()
+        line = self.run_ctx("pulse", "--session", "s1")
+        self.assertIn("1 new message in #general (Yang)", line)
+        self.assertEqual(self.run_ctx("pulse", "--session", "s1"), "")
+        self.assertEqual(self.run_ctx("pulse", "--session", "s2"), "", "each agent session has its own baseline")
+        self.assertIsNone(live.hook_installed(self.tmp.name))
 
 
 if __name__ == "__main__":
