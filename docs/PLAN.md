@@ -11,7 +11,7 @@ So at the start of a session, and during it, you and the agent need:
 
 ## What the tool is
 
-`ctx` is a command line tool that keeps an up-to-date local copy of a project's Discord server and Trello board, and lets you or an agent pull any part of it with its context. It only reads. It never posts, replies, or changes cards: that stays with you. It doesn't summarise, plan, or remember sessions either. The agent does the thinking, your memory repo keeps decisions, and ctx keeps the reference.
+`ctx` is a command line tool that keeps an up-to-date local copy of a project's Discord server and Trello board, and lets you or an agent pull any part of it with its context. It reads. It never replies or changes cards: that stays with you. The one exception is `ctx post` (0.3.0): agents' status updates to one channel, only from a device where the user turned it on. It doesn't summarise, plan, or remember sessions either. The agent does the thinking, your memory repo keeps decisions, and ctx keeps the reference.
 
 It is generic: Discord and Trello for now, nothing Roblox-specific. One project at a time, set per repo.
 

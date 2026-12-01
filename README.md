@@ -2,7 +2,7 @@
 
 `ctx` keeps an always up-to-date local copy of a project's Discord server and Trello board, so you and your agents can pull any message, card, file or link with its context. No copy and paste, and no downloading or uploading by hand.
 
-It only reads. Nothing on Discord or Trello is ever changed: replies and card updates stay with you. The design is in [docs/PLAN.md](docs/PLAN.md).
+It reads, and never changes anything on Discord or Trello: replies and card updates stay with you. The one thing it sends is agents' status updates, with `ctx post`, to one channel you pick, and only from a device where you turned it on. The design is in [docs/PLAN.md](docs/PLAN.md).
 
 ## What it does
 
@@ -31,8 +31,38 @@ All reading commands take `--since`, `--until` and `--on`, with values such as `
 | `ctx watch` | The background watcher; it starts on its own (`--status`, `--stop`) |
 | `ctx pulse` | One line on what changed since an agent's last turn, for a Claude Code hook |
 | `ctx agents --write` | Writes the `ctx` skill and the `ctx-research` subagent into the repo's `.claude/` |
+| `ctx post` | Agents' status updates, clips and screenshots to the updates channel (see below) |
 | `ctx setup` | Checks the repo and device and prints the command for each missing step |
 | `ctx token set NAME` | Saves the bot token or Trello keys in Windows Credential Manager |
+
+## Posting agent updates
+
+Leave sessions running overnight and follow them on Discord. Off on every device until you turn it on there.
+
+```json
+"post": {"channel": "dev-log"}
+```
+
+in `flow-ctx.json`, then give the bot View Channel, Send Messages, Attach Files, Create Public Threads and Send Messages in Threads in that channel (`ctx setup` checks it).
+
+```powershell
+ctx post --on 12h                      # each Claude Code session gets its own thread, named after it
+ctx post --on 12h --thread "patch 0.4" # or every session shares one thread, each message tagged with its session
+ctx post --off
+ctx post --status                      # on or off, the channel, hooks, the last hook error
+```
+
+Agents post with `ctx post "text" -f clip.mp4 -f shot.png` (`--channel` for the channel itself, `--ping me` to mention you). Videos over the server's upload limit (10 MB, more with boosts) are shrunk with ffmpeg; if that can't get them under, a 3x3 grid of stills goes instead, with the path of the full file. Pings go only to people `--ping` names; `@everyone` and roles never ping.
+
+Hooks post without the agent doing anything: each plan step started and finished (the Claude desktop app's task list, or TodoWrite), the end of each turn with its last message, and permission waits. Add to `.claude/settings.json`:
+
+```json
+{"hooks": {
+  "PostToolUse": [{"matcher": "mcp__ccd_turn__update_plan|TodoWrite", "hooks": [{"type": "command", "command": "ctx post --hook"}]}],
+  "Stop": [{"hooks": [{"type": "command", "command": "ctx post --hook"}]}],
+  "Notification": [{"hooks": [{"type": "command", "command": "ctx post --hook"}]}]
+}}
+```
 
 ## Install (rokit)
 
@@ -40,7 +70,7 @@ In the project's `rokit.toml`:
 
 ```toml
 [tools]
-ctx = "riesegarder/flow-ctx@0.2.0"
+ctx = "riesegarder/flow-ctx@0.3.0"
 ```
 
 ```powershell

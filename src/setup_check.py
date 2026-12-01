@@ -112,6 +112,10 @@ def main():
     if comp:
         s.step(bool(shutil.which("ffmpeg")), "ffmpeg on PATH (video compression is on in this project)", ["$ winget install Gyan.FFmpeg"])
 
+    s.head("6. Posting agent updates (optional)")
+    if p:
+        posting(s, p, have_token and secret.bot_token(dcfg))
+
     print()
     if s.todo:
         print(paint(f"{s.todo} step(s) to do. Run `ctx setup` again after each one.", "bad"))
@@ -165,6 +169,43 @@ def discord(s, token, dcfg):
            + ([f"... and {len(blocked) - 20} more"] if len(blocked) > 20 else [])
            + ["give the bot's role View Channel + Read Message History there (or server-wide),",
               'or list channels it should skip under "discord": {"exclude": [...]}'])
+
+
+def posting(s, p, token):
+    import json
+
+    import post
+
+    pc = p.config.get("post") or {}
+    if not pc.get("channel"):
+        s.step(None, "a channel for agents' status updates, clips and screenshots (`ctx post`)",
+               [f'"post": {{"channel": "<channel name>"}} in {proj.CONFIG}'])
+        return
+    want = str(pc["channel"]).lstrip("#")
+    if token:
+        api = net.Discord(token)
+        g = p.discord.get("guild")
+        try:
+            me = api.get("/users/@me")
+            guild, member = api.get(f"/guilds/{g}"), api.get(f"/guilds/{g}/members/{me['id']}")
+            chans = api.get(f"/guilds/{g}/channels")
+        except net.ApiError as e:
+            s.step(False, f"read the server to check #{want} ({e.status})", [])
+            return
+        c = next((x for x in chans if str(x["id"]) == want or (x.get("name") or "").lower() == want.lower()), None)
+        if not s.step(bool(c) and c["type"] in post.TEXT_CHANNELS | post.FORUMS, f"channel #{want}",
+                      [f"make a text or forum channel #{want}, or fix \"post\" in {proj.CONFIG}"]):
+            return
+        lacks = post.channel_problems(base_permissions(guild, member), c, member, g)
+        s.step(not lacks, f"the bot can post in #{c.get('name')}" if not lacks else f"the bot can't post in #{c.get('name')}: needs {', '.join(lacks)}",
+               [f"#{c.get('name')} > Edit Channel > Permissions > add the bot's role, allow: {', '.join(lacks)}"])
+    on = post.State(p).is_on()
+    s.step(True if on else None, "posting on on this device" if on else "posting is off on this device (on for the night: `ctx post --on 12h`)", [])
+    hooked = post.hooks_installed(p.root)
+    s.step(True if set(post.HOOKS) <= set(hooked) else None,
+           "post hooks: plan steps, turn ends, permission waits" + (f" ({', '.join(hooked)})" if hooked else ""),
+           ["add to .claude/settings.json (merge with hooks already there):", "  " + json.dumps({"hooks": post.HOOKS})])
+    s.step(True if shutil.which("ffmpeg") else None, "ffmpeg (shrinks clips over Discord's upload limit)", ["$ winget install Gyan.FFmpeg"])
 
 
 def trello(s, tcfg):

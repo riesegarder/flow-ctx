@@ -34,6 +34,7 @@ jobs:
           $exe sync -h > /dev/null
           $exe new -h > /dev/null
           $exe agents -h > /dev/null
+          $exe post -h > /dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: flow-ctx-${{ matrix.os }}

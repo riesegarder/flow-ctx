@@ -1,7 +1,8 @@
 """ctx: an always up-to-date local copy of a project's Discord server and Trello board, for you and your agents.
-It only reads: nothing on Discord or Trello is ever changed.
+It reads, and changes nothing on Discord or Trello; `ctx post` sends agents' status updates to one channel you choose.
 
   ctx sync [--full] [--discord | --trello]   read what's new (--full: all history again, for old edits and deletions)
+  ctx post --on 12h [--thread NAME]          let this device post agent updates for 12 hours (--off, --status)
   ctx setup                                  what this repo and device still need, step by step, with the commands
   ctx token status                           where the bot token and the Trello keys come from
   ctx token set NAME                         save a secret in Windows Credential Manager (asks for it, hidden)
@@ -16,7 +17,7 @@ import sys
 import out
 from out import die, paint
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 
 def cmd_token(a):
     import project as proj
@@ -142,6 +143,20 @@ def parser():
     s = sub.add_parser("pulse", help="one line on what changed since this agent's last turn (for a Claude Code hook)")
     s.add_argument("--session", help="who is asking (the hook passes it on stdin)")
     s.set_defaults(fn=lambda a: __import__("live").cmd_pulse(a))
+    s = sub.add_parser("post", help="post an agent's status update, clips and screenshots to the project's updates channel",
+                       description=__import__("post").__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s.add_argument("text", nargs="*", help="the message (Discord markdown)")
+    s.add_argument("-f", "--file", action="append", help="attach a file (repeat for more); videos over the upload limit are shrunk")
+    s.add_argument("--channel", action="store_true", help="post in the channel itself, not a thread")
+    s.add_argument("--thread", help="post in this named thread (made once, shared); with --on: every session on this device posts there")
+    s.add_argument("--ping", action="append", help="mention this person (\"me\" = the config's \"me\"); the only pings ctx sends")
+    s.add_argument("--session", help="which session's thread (default: this Claude Code session)")
+    s.add_argument("--hook", action="store_true", help="read a Claude Code hook event on stdin and post about it")
+    s.add_argument("--on", nargs="?", const="", metavar="FOR", help="let this device post (optionally for a while: 12h, 90m)")
+    s.add_argument("--off", action="store_true", help="stop this device posting")
+    s.add_argument("--status", action="store_true", help="on or off, the channel, hooks, the last hook error")
+    s.add_argument("--dry-run", action="store_true", help="print what would be sent")
+    s.set_defaults(fn=lambda a: __import__("post").cmd_post(a))
     s = sub.add_parser("agents", help="the Claude Code skill and research subagent for this repo (--write)")
     s.add_argument("--write", action="store_true", help="write them into .claude/ in the repo")
     s.add_argument("--force", action="store_true", help="also replace files ctx didn't write")

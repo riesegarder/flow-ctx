@@ -1,4 +1,4 @@
-"""HTTP for the Discord and Trello APIs: JSON GETs that wait out rate limits instead of hitting them."""
+"""HTTP for the Discord and Trello APIs: JSON requests that wait out rate limits instead of hitting them."""
 import collections
 import json
 import random
@@ -23,9 +23,9 @@ class ApiError(Exception):
         super().__init__(f"{service} {status} on {path}: {str(msg)[:200]}")
 
 
-def urllib_send(url, headers, timeout=30):
+def urllib_send(url, headers, method="GET", data=None, timeout=60):
     """(status, headers, body bytes). Never raises for HTTP status codes."""
-    req = urllib.request.Request(url, headers=headers)
+    req = urllib.request.Request(url, headers=headers, method=method, data=data)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
@@ -69,37 +69,46 @@ class Client:
         return self.base + path + ("?" + q if q else "")
 
     def get(self, path, **params):
+        return self.request("GET", path, params=params)
+
+    def request(self, method, path, body=None, content_type="application/json", params=None):
+        """body: a dict (sent as JSON) or bytes (sent as content_type)."""
         url = self.url(path, params)
+        headers = self.headers()
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8") if isinstance(body, dict) else body
+            headers = {**headers, "Content-Type": content_type}
         failures = 0
         while True:
             self.before(path)
             with self.lock:
                 self.calls += 1
             try:
-                status, headers, raw = self.send(url, self.headers())
+                status, headers_, raw = (self.send(url, headers) if method == "GET" else self.send(url, headers, method, data))
             except (urllib.error.URLError, OSError, TimeoutError) as e:
                 failures += 1
                 if failures > self.retries:
                     die(f"{self.service}: no connection ({getattr(e, 'reason', e)}); run again to continue where it stopped")
                 self.wait(min(60, 2 ** failures) + random.random())
                 continue
-            body = decode(raw)
-            self.after(path, headers)
+            answer = decode(raw)
+            self.after(path, headers_)
             if status == 429:
                 failures += 1
                 if failures > 20:
                     die(f"{self.service}: still rate limited after 20 waits; try again later")
-                self.wait(self.retry_after(path, headers, body))
+                self.wait(self.retry_after(path, headers_, answer))
                 continue
             if status >= 500:
                 failures += 1
                 if failures > self.retries:
-                    raise ApiError(self.service, status, path, body)
+                    raise ApiError(self.service, status, path, answer)
                 self.wait(min(60, 2 ** failures) + random.random())
                 continue
             if status >= 400:
-                raise ApiError(self.service, status, path, body)
-            return body
+                raise ApiError(self.service, status, path, answer)
+            return answer
 
     # rate limiting, per service
     def before(self, path):

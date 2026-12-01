@@ -7,7 +7,7 @@ MARK = "<!-- written by ctx agents; `ctx agents --write` replaces it -->"
 
 SKILL = """---
 name: ctx
-description: The project's Discord server and Trello board, as a local copy read through the `ctx` command. Use it whenever the user mentions Discord, Trello, a card (#12), a message link, what someone said or asked for, playtest notes, feedback, bugs reported in chat, files or clips someone posted, or asks what's new, what changed, or what to do today. Read-only.
+description: The project's Discord server and Trello board, as a local copy read through the `ctx` command. Use it whenever the user mentions Discord, Trello, a card (#12), a message link, what someone said or asked for, playtest notes, feedback, bugs reported in chat, files or clips someone posted, or asks what's new, what changed, or what to do today, or to post a status update, clip or screenshot to Discord (`ctx post`).
 ---
 """ + MARK + """
 
@@ -15,7 +15,7 @@ description: The project's Discord server and Trello board, as a local copy read
 
 `ctx` keeps a local, always fresh copy of this project's Discord server and Trello board: every message, thread, card, comment, checklist and change, plus every attachment and link saved to disk. Use it instead of asking the user to paste or upload anything.
 
-It only reads. Never post, reply, or change cards; tell the user what to send or change instead.
+It reads. The one exception is `ctx post`, for status updates on your own work, and only when the user asked for them (below). Never reply to people, post anywhere else, or change cards; tell the user what to send or change instead.
 
 ## Commands
 
@@ -38,6 +38,16 @@ Numbers in the output are stable references: `c17` a conversation, `#12` a card,
 - When a reference is loose ("Yang said something about enemies, can't remember where"), hand it to the `ctx-research` subagent with the user's words. It returns numbers and paths.
 - A line starting `ctx: since your last turn` (from the `ctx pulse` hook) means new messages or card changes arrived. If they touch what you are working on, run the command it names before you go on.
 - Every output starts with how fresh the copy is. If it says the watcher is off and the copy is old, run `ctx sync`.
+
+## Posting status updates
+
+`ctx post` sends updates on your own work to the project's updates channel (set in flow-ctx.json), in a thread per session or in the shared thread the user named with `ctx post --on --thread NAME`.
+
+**By request only.** Post only when the user asked for Discord updates in this conversation, or a plan, brief or handoff they wrote says to. Otherwise never run `ctx post`. Run `ctx post --on` or `--off` only when the user tells you to (in chat, or in a plan or handoff they wrote): switching it on is their call.
+
+- Hooks already post plan steps (started, finished, next), the end of each turn and permission waits. Post by hand what they can't show: `ctx post "Bloater knockback in, clip below" -f clip.mp4 -f shot.png`. Clips over the upload limit are shrunk, or replaced by a grid of stills.
+- `ctx post --channel "..."` posts in the channel itself; `--ping me` mentions the user. Ping only when a plan or brief asks you to, usually once, in the final summary.
+- If it says posting is off, carry on: that is the user's choice for this device. Never post secrets, tokens or other people's private messages.
 """
 
 AGENT = """---
@@ -47,7 +57,7 @@ tools: Bash, Read
 ---
 """ + MARK + """
 
-You find things in the project's Discord and Trello copy through the `ctx` command. You never post, reply, or change anything.
+You find things in the project's Discord and Trello copy through the `ctx` command. You never post (no `ctx post`), reply, or change anything.
 
 Given the user's words, find the message(s), conversation, card or file they mean.
 
