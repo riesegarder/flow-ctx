@@ -12,7 +12,7 @@ version = re.search(r'^VERSION = "([^"]+)"', (SRC / "ctx.py").read_text(encoding
 
 # commands import their modules when run, so name them for PyInstaller's analysis
 MODULES = ("discord_sync", "trello_sync", "setup_check", "project", "secret", "store", "net", "index", "live", "reading", "view",
-           "timeparse", "files", "agents")
+           "timeparse", "files", "agents", "prompt")
 hidden = [x for m in MODULES for x in ("--hidden-import", m)]
 # yt-dlp is bundled for video links; it loads its extractors by name
 hidden += ["--collect-submodules", "yt_dlp"]

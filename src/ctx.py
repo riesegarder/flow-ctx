@@ -10,14 +10,13 @@ It only reads: nothing on Discord or Trello is ever changed.
 Settings: flow-ctx.json in the repo (committed). The copy: .flow-ctx/ at the main checkout's root (ignores itself).
 """
 import argparse
-import getpass
 import re
 import sys
 
 import out
 from out import die, paint
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 def cmd_token(a):
     import project as proj
@@ -43,11 +42,40 @@ def cmd_token(a):
     if a.action == "clear":
         print(f"removed {secret.PREFIX}{a.name}" if secret.forget(a.name) else f"nothing saved as {secret.PREFIX}{a.name}")
         return
-    value = getpass.getpass(f"value for {secret.PREFIX}{a.name} (hidden, Enter cancels): ").strip()
+    import prompt
+
+    value = prompt.masked_input(f"paste the value for {secret.PREFIX}{a.name} (shown as *, Enter saves, empty cancels): ").strip()
     if not value:
         die("cancelled, nothing saved")
+    print(f"got {len(value)} characters")
+    times = prompt.repeats(value)
+    if times > 1:
+        die(f"that is the same text {times} times in a row (pasted more than once?); nothing saved. Run it again and paste once.")
+    if a.name not in secret.TRELLO:
+        check_bot_token(value)
     secret.store(a.name, value)
     print(f"saved as {secret.PREFIX}{a.name} in Windows Credential Manager (this device only)")
+
+
+def check_bot_token(value):
+    """Ask Discord whether this is a working bot token before saving it."""
+    import net
+    import prompt
+
+    if not prompt.DISCORD_TOKEN.fullmatch(value):
+        die("that doesn't look like a Discord bot token (three parts with dots, about 70 characters); nothing saved. "
+            "Copy it from discord.com/developers/applications > your app > Bot > Reset Token.")
+    try:
+        me = net.Discord(value).get("/users/@me")
+    except net.ApiError as e:
+        if e.status == 401:
+            die("Discord rejected this token (401); nothing saved. It may be an old one: Reset Token on the Bot page and paste the new one.")
+        print(paint(f"couldn't check it with Discord ({e.status}); saving anyway", "warn"))
+        return
+    except out.Fail as e:
+        print(paint(f"couldn't reach Discord to check it ({e}); saving anyway", "warn"))
+        return
+    print(paint(f"Discord accepts it: bot {me.get('username')} ({me.get('id')})", "ok"))
 
 
 def parser():

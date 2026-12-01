@@ -61,8 +61,12 @@ def main():
         discord(s, secret.bot_token(dcfg), dcfg)
 
     s.head("3. Trello")
-    have_keys = True
-    for which in secret.TRELLO:
+    if p and not tcfg.get("board"):
+        s.step(None, "Trello is optional: this project reads Discord only",
+               [f'to add a board later: "trello": {{"board": "<short link>"}} in {proj.CONFIG} (`ctx setup` then lists your boards)'])
+        tcfg = None
+    have_keys = tcfg is not None
+    for which in secret.TRELLO if have_keys else ():
         src = secret.trello_source(which)
         have_keys &= bool(s.step(bool(src), f"{which}: {src}" if src else f"{which} on this device",
                                  ["get both at trello.com/power-ups/admin (a Power-Up's API key, then Token)", f"$ ctx token set {which}"]))
