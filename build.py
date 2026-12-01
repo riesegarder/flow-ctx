@@ -1,4 +1,4 @@
-"""Builds dist/flow-ctx.exe and dist/flow-ctx-<version>-<platform>.zip (the asset rokit installs)."""
+"""Builds dist/flow-ctx.exe (the `ctx` command; rokit names it by the alias) and dist/flow-ctx-<version>-<platform>.zip."""
 import platform
 import re
 import subprocess
@@ -8,12 +8,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 SRC = ROOT / "src"
-version = re.search(r'^VERSION = "([^"]+)"', (SRC / "flow_ctx.py").read_text(encoding="utf-8"), re.M).group(1)
+version = re.search(r'^VERSION = "([^"]+)"', (SRC / "ctx.py").read_text(encoding="utf-8"), re.M).group(1)
 
-# tasks imports its plugin modules inside main(), so name them for PyInstaller's analysis
-hidden = [x for m in ("tasks", "dfiles", "feed", "reviews", "intake", "hours") for x in ("--hidden-import", m)]
+# commands import their modules when run, so name them for PyInstaller's analysis
+hidden = [x for m in ("discord_sync", "trello_sync", "setup_check", "project", "secret", "store", "net") for x in ("--hidden-import", m)]
 subprocess.run([sys.executable, "-m", "PyInstaller", "--onefile", "--noconfirm", "--clean", "--name", "flow-ctx",
-                "--paths", str(SRC), *hidden, str(SRC / "flow_ctx.py")], cwd=ROOT, check=True)
+                "--paths", str(SRC), *hidden, str(SRC / "ctx.py")], cwd=ROOT, check=True)
 
 exe = ROOT / "dist" / ("flow-ctx.exe" if sys.platform == "win32" else "flow-ctx")
 osname = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")

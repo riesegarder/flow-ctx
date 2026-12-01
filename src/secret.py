@@ -1,21 +1,19 @@
-"""Secrets for flow-ctx: Discord bot tokens and Trello keys, never stored in git.
+"""Secrets for ctx: the Discord bot token and Trello keys, never stored in git.
 
-A bot token is looked up in this order:
-  1. Windows Credential Manager, generic credential "flow-ctx:<name>" (<name> is "token" in the archive's config.json)
-  2. "token_cmd" in config.json (e.g. "bw get password zgg-discord-bot"): its output, then cached as 1.
-  3. the environment variable named by "token_env" (default TASKS_DISCORD_BOT_TOKEN)
+The bot token is looked up in this order (settings under "discord" in flow-ctx.json):
+  1. Windows Credential Manager, generic credential "flow-ctx:<token>"
+  2. "token_cmd" (e.g. "bw get password zgg-discord-bot"): its output, then cached as 1.
+  3. the environment variable named by "token_env" (default CTX_DISCORD_TOKEN)
 Trello: "flow-ctx:trello-key" / "flow-ctx:trello-token", then TRELLO_API_KEY (or TRELLO_KEY) / TRELLO_TOKEN.
 """
 import ctypes
 import os
 import subprocess
-import json
 import sys
 from ctypes import wintypes
-from pathlib import Path
 
 PREFIX = "flow-ctx:"
-DEFAULT_ENV = "TASKS_DISCORD_BOT_TOKEN"
+DEFAULT_ENV = "CTX_DISCORD_TOKEN"
 TRELLO = {"trello-key": ("TRELLO_API_KEY", "TRELLO_KEY"), "trello-token": ("TRELLO_TOKEN",)}
 
 CRED_TYPE_GENERIC = 1
@@ -46,7 +44,9 @@ _ADV = _api()
 
 
 def fail(msg):
-    sys.exit(f"flow-ctx: {msg}")
+    from out import die
+
+    die(msg)
 
 
 def _winerr(what):
@@ -75,7 +75,7 @@ def store(name, value):
     blob = value.encode("utf-16-le")
     buf = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob)
     c = _CRED(Type=CRED_TYPE_GENERIC, TargetName=PREFIX + name, CredentialBlobSize=len(blob),
-              CredentialBlob=ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte)), Persist=CRED_PERSIST_LOCAL_MACHINE, UserName="flow-ctx")
+              CredentialBlob=ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte)), Persist=CRED_PERSIST_LOCAL_MACHINE, UserName="ctx")
     if not _ADV.CredWriteW(ctypes.byref(c), 0):
         _winerr(f"could not save {PREFIX}{name} to Credential Manager")
 
@@ -104,52 +104,38 @@ def names():
         _ADV.CredFree(arr)
 
 
-# ---------------------------------------------------------------- the project's archive
-def archive_home():
-    """Nearest .dfiles file up from the current folder (one line: the archive folder), else DFILES_HOME, else the default."""
-    for d in (Path.cwd(), *Path.cwd().parents):
-        if (d / ".dfiles").is_file():
-            return Path((d / ".dfiles").read_text(encoding="utf-8-sig").strip())
-    return Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "flow-ctx" / "discord-files")
+# ---------------------------------------------------------------- the Discord bot token
+def env_name(dcfg):
+    return dcfg.get("token_env") or DEFAULT_ENV
 
 
-def archive_config():
-    cfg = archive_home() / "config.json"
-    return json.loads(cfg.read_text(encoding="utf-8-sig")) if cfg.exists() else {}
+def how_to_set(dcfg):
+    name = dcfg.get("token")
+    first = f"`ctx token set {name}`" if name else "set \"token\": \"<name>\" under \"discord\" in flow-ctx.json, then `ctx token set <name>`"
+    return (f"no Discord bot token on this device. Either {first} (Windows Credential Manager), "
+            f"or \"token_cmd\": \"<command that prints it>\" under \"discord\" (e.g. a password manager CLI), "
+            f"or the environment variable {env_name(dcfg)}")
 
 
-# ---------------------------------------------------------------- bot tokens
-def env_name(cfg):
-    return cfg.get("token_env") or DEFAULT_ENV
-
-
-def how_to_set(cfg, where):
-    name = cfg.get("token")
-    first = f"`flow-ctx token set {name}`" if name else f"add \"token\": \"<name>\" to {where} and run `flow-ctx token set <name>`"
-    return (f"no Discord bot token for this archive. Set it one of three ways: {first} (Windows Credential Manager, per device); "
-            f"\"token_cmd\": \"<command that prints it>\" in {where} (e.g. a password manager CLI); "
-            f"or the user environment variable {env_name(cfg)} (then restart the terminal)")
-
-
-def source(cfg):
+def source(dcfg):
     """Where the bot token would come from, without running token_cmd: (kind, detail)."""
-    name = cfg.get("token")
+    name = dcfg.get("token")
     if stored(name):
         return "credential", PREFIX + name
-    if cfg.get("token_cmd"):
-        return "token_cmd", cfg["token_cmd"] + (f" (cached to {PREFIX}{name} on first use)" if name else " (runs every time: set \"token\" to cache it)")
-    if os.environ.get(env_name(cfg)):
-        return "env", env_name(cfg)
+    if dcfg.get("token_cmd"):
+        return "token_cmd", dcfg["token_cmd"] + (f" (cached to {PREFIX}{name} on first use)" if name else "")
+    if os.environ.get(env_name(dcfg)):
+        return "env", env_name(dcfg)
     return None, None
 
 
-def bot_token(cfg):
-    """The archive's bot token, or None."""
-    name = cfg.get("token")
+def bot_token(dcfg):
+    """The project's bot token, or None."""
+    name = dcfg.get("token")
     t = stored(name)
     if t:
         return t
-    cmd = cfg.get("token_cmd")
+    cmd = dcfg.get("token_cmd")
     if cmd:
         r = subprocess.run(cmd, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
         t = (r.stdout or "").strip()
@@ -158,7 +144,7 @@ def bot_token(cfg):
         if name and _ADV:
             store(name, t)
         return t
-    return os.environ.get(env_name(cfg)) or None
+    return os.environ.get(env_name(dcfg)) or None
 
 
 # ---------------------------------------------------------------- Trello

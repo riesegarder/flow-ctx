@@ -1,0 +1,78 @@
+"""ctx.db: the local copy. Discord ids are stored as integers so they sort by time."""
+import sqlite3
+
+SCHEMA_VERSION = 1
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+
+CREATE TABLE IF NOT EXISTS d_guild(id INTEGER PRIMARY KEY, name TEXT, raw TEXT);
+CREATE TABLE IF NOT EXISTS d_channels(
+  id INTEGER PRIMARY KEY, parent_id INTEGER, type INTEGER, name TEXT, topic TEXT, position INTEGER,
+  owner_id INTEGER, archived INTEGER DEFAULT 0, archived_at TEXT, gone INTEGER DEFAULT 0,
+  readable INTEGER DEFAULT 1, why_not TEXT,
+  last_message_id INTEGER,          -- newest message as Discord reports it
+  newest_id INTEGER,                -- newest message stored
+  oldest_id INTEGER,                -- oldest message stored (backfill resumes below it)
+  backfill_done INTEGER DEFAULT 0,
+  raw TEXT);
+CREATE TABLE IF NOT EXISTS d_users(id INTEGER PRIMARY KEY, username TEXT, display TEXT, nick TEXT, bot INTEGER, raw TEXT);
+CREATE TABLE IF NOT EXISTS d_messages(
+  id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL, author_id INTEGER, ts TEXT NOT NULL, edited_ts TEXT,
+  type INTEGER, content TEXT, reply_to INTEGER, reply_channel INTEGER, deleted INTEGER DEFAULT 0,
+  seen INTEGER, raw TEXT);
+CREATE INDEX IF NOT EXISTS d_messages_channel ON d_messages(channel_id, id);
+CREATE INDEX IF NOT EXISTS d_messages_author ON d_messages(author_id, id);
+CREATE INDEX IF NOT EXISTS d_messages_reply ON d_messages(reply_to);
+CREATE TABLE IF NOT EXISTS d_attachments(
+  id INTEGER PRIMARY KEY, message_id INTEGER, filename TEXT, url TEXT, size INTEGER, content_type TEXT, width INTEGER, height INTEGER);
+CREATE INDEX IF NOT EXISTS d_attachments_message ON d_attachments(message_id);
+
+CREATE TABLE IF NOT EXISTS t_boards(id TEXT PRIMARY KEY, name TEXT, url TEXT, raw TEXT);
+CREATE TABLE IF NOT EXISTS t_lists(id TEXT PRIMARY KEY, board_id TEXT, name TEXT, pos REAL, closed INTEGER);
+CREATE TABLE IF NOT EXISTS t_labels(id TEXT PRIMARY KEY, board_id TEXT, name TEXT, color TEXT);
+CREATE TABLE IF NOT EXISTS t_members(id TEXT PRIMARY KEY, username TEXT, full_name TEXT);
+CREATE TABLE IF NOT EXISTS t_cards(
+  id TEXT PRIMARY KEY, board_id TEXT, short INTEGER, name TEXT, "desc" TEXT, list_id TEXT, closed INTEGER, gone INTEGER DEFAULT 0,
+  due TEXT, url TEXT, last_activity TEXT, label_ids TEXT, member_ids TEXT, raw TEXT);
+CREATE INDEX IF NOT EXISTS t_cards_short ON t_cards(board_id, short);
+CREATE TABLE IF NOT EXISTS t_checklists(id TEXT PRIMARY KEY, card_id TEXT, name TEXT, pos REAL);
+CREATE TABLE IF NOT EXISTS t_check_items(
+  id TEXT PRIMARY KEY, checklist_id TEXT, card_id TEXT, name TEXT, state TEXT, pos REAL, due TEXT, member_id TEXT);
+CREATE TABLE IF NOT EXISTS t_attachments(
+  id TEXT PRIMARY KEY, card_id TEXT, name TEXT, url TEXT, bytes INTEGER, mime TEXT, date TEXT, member_id TEXT, is_upload INTEGER);
+CREATE TABLE IF NOT EXISTS t_actions(
+  id TEXT PRIMARY KEY, board_id TEXT, type TEXT, date TEXT, member_id TEXT, card_id TEXT, deleted INTEGER DEFAULT 0, data TEXT);
+CREATE INDEX IF NOT EXISTS t_actions_card ON t_actions(card_id, date);
+CREATE INDEX IF NOT EXISTS t_actions_date ON t_actions(date);
+
+CREATE TABLE IF NOT EXISTS syncs(
+  id INTEGER PRIMARY KEY, source TEXT, started TEXT, finished TEXT, ok INTEGER, summary TEXT);
+"""
+
+
+def connect(path):
+    con = sqlite3.connect(path, timeout=60, check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA synchronous=NORMAL")
+    con.execute("PRAGMA foreign_keys=OFF")
+    have = con.execute("PRAGMA user_version").fetchone()[0]
+    if have > SCHEMA_VERSION:
+        con.close()
+        from out import die
+
+        die(f"{path} was written by a newer ctx (schema {have}); update ctx (rokit) or sync into a fresh folder")
+    con.executescript(SCHEMA)
+    con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    con.commit()
+    return con
+
+
+def meta(con, key, default=None):
+    r = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    return r[0] if r else default
+
+
+def set_meta(con, key, value):
+    con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, None if value is None else str(value)))

@@ -105,11 +105,13 @@ A conversation's number comes from its first message, so it stays the same as th
 ```
 <repo>/
   flow-ctx.json        committed settings
-  .flow-ctx/           gitignored, found from any worktree through git
-    ctx.db             messages, cards, history, files, links, conversations, full-text index
+  .flow-ctx/           ignores itself (its own .gitignore), found from any worktree through git
+    ctx.db             messages, cards, history, files, links, conversations, full-text index, sync checkpoints
     files/             downloads, by month and source
-    state.json         sync checkpoints, last `ctx new`, last pulse
+    state.json         last `ctx new`, last pulse
 ```
+
+Sync checkpoints live in ctx.db and are committed with each page of messages, so a stopped sync never loses or repeats work.
 
 `flow-ctx.json`:
 
