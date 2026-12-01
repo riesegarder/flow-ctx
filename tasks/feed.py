@@ -1345,7 +1345,7 @@ def notify_reply(p, st, n, c, mode, message, files, links=()):
         s = prompt_line("  reply to which? number, Enter = 1 > ")
         if s.isdigit() and 1 <= int(s) <= len(cands):
             pick = cands[int(s) - 1]
-    token = os.environ.get("TASKS_DISCORD_BOT_TOKEN") or core.die("set TASKS_DISCORD_BOT_TOKEN (the bot token) to reply on Discord")
+    token = core.bot_token(" to reply on Discord")
     text = f"\u2705 **#{n} {c['name']}** is ready for review.\n" + (message + "\n" if message else "") + c["url"]
     for l in links:
         text += f"\n{l['name']}: {l['url']} (temporary link, valid until {l['expires']}; if it is broken, it expired. Ask Riese to re-send)"

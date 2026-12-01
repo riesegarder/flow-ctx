@@ -53,6 +53,13 @@ def dfiles_home():
     return Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "opb" / "discord-files")
 
 
+def bot_token(why=""):
+    """The bot token for this project's archive: config.json's "token_env" names the variable."""
+    cfg = dfiles_home() / "config.json"
+    var = (json.loads(cfg.read_text(encoding="utf-8-sig")).get("token_env") if cfg.exists() else None) or "TASKS_DISCORD_BOT_TOKEN"
+    return os.environ.get(var) or die(f"set {var} (the bot token){why}")
+
+
 # ---------------------------------------------------------------- spinner / status line
 _VT = False
 

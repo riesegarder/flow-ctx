@@ -6,7 +6,7 @@ Data lives in DFILES_HOME, set per device (default %LOCALAPPDATA%\\opb\\discord-
   files\\        downloaded attachments, by month and channel
   config.json   which channels count (kinds), who "you" are, limits
 Run `dfiles -h` for the commands. `dfiles fetch` pulls new messages with the bot token
-(TASKS_DISCORD_BOT_TOKEN) through DiscordChatExporter.
+(TASKS_DISCORD_BOT_TOKEN, or the variable named by "token_env" in config.json) through DiscordChatExporter.
 """
 import argparse
 import contextlib
@@ -469,7 +469,7 @@ def forward_candidates(con, again=False):
 def scan_forwards(cfg, con, pending, stats, again=False):
     """Ask Discord about empty replies: a forward keeps its files and text in message_snapshots. Returns how many forwards had files."""
     cands = forward_candidates(con, again)
-    token = os.environ.get("TASKS_DISCORD_BOT_TOKEN")
+    token = os.environ.get(token_var())
     if not cands or not token:
         return 0
     found = 0
@@ -514,7 +514,7 @@ def scan_forwards(cfg, con, pending, stats, again=False):
 
 def cmd_forwards(a):
     cfg, con = load_config(), connect()
-    if not os.environ.get("TASKS_DISCORD_BOT_TOKEN"):
+    if not os.environ.get(token_var()):
         token_or_die()
     stats = {"messages": 0, "files": 0, "links": 0, "too_big": 0}
     pending = []
@@ -1157,10 +1157,16 @@ def cmd_mentions(a):
 
 
 # ---------------------------------------------------------------- Discord API + channels
+def token_var():
+    """Each archive can name its own bot's token variable in config.json ("token_env")."""
+    cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig")) if CONFIG_PATH.exists() else {}
+    return cfg.get("token_env") or "TASKS_DISCORD_BOT_TOKEN"
+
+
 def token_or_die():
-    t = os.environ.get("TASKS_DISCORD_BOT_TOKEN")
+    t = os.environ.get(token_var())
     if not t:
-        die("set TASKS_DISCORD_BOT_TOKEN (user environment variable) with your bot token, then restart the terminal")
+        die(f"set {token_var()} (user environment variable) with your bot token, then restart the terminal")
     return t
 
 

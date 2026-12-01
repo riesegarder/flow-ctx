@@ -297,7 +297,7 @@ def new_card_flow(p, st, n, evidence, preset=None):
 
 def cmd_reviews(a):
     p, st = feed.load()
-    token = os.environ.get("TASKS_DISCORD_BOT_TOKEN") or core.die("set TASKS_DISCORD_BOT_TOKEN (the bot token)")
+    token = core.bot_token()
     loops = {n: l for n, l in st.d.get("loops", {}).items() if n in p.index["cards"] and p.index["cards"][n]["list"] == p.cfg["review"]}
     if not loops:
         print("No For Review card has a Discord notice to check yet (submit with --discord first).")

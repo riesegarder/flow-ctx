@@ -172,7 +172,7 @@ def render(sessions, days_back, now=None):
 
 def cmd_hours(a):
     p = core.Project()
-    token = os.environ.get("TASKS_DISCORD_BOT_TOKEN") or core.die("set TASKS_DISCORD_BOT_TOKEN (the bot token)")
+    token = core.bot_token()
     me = p.cfg.get("discord_me", DEFAULT_ME)
     span = max(35, a.days + 2)
     since = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=span)

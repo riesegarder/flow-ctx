@@ -435,7 +435,7 @@ def refresh_sources(p, a):
 
 def cmd_intake(a):
     p, st = feed.load()
-    token = os.environ.get("TASKS_DISCORD_BOT_TOKEN") or core.die("set TASKS_DISCORD_BOT_TOKEN (the bot token)")
+    token = core.bot_token()
     interactive = feed.interactive()
     if not interactive and not a.list:
         core.die("`tasks intake` asks before spending tokens, so it needs a terminal. Use --list to see what's new without spending anything.")
