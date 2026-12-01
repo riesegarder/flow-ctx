@@ -1,8 +1,8 @@
 # dfiles
 
-Every file and link sent in your Discord server, searchable from the terminal, plus a list of where you were mentioned and still owe a reply. No AI, no dependencies beyond Python 3 and DiscordChatExporter (`C:\Tools\DCE-CLI`).
+Every file and link sent in your Discord server, searchable from the terminal, plus a list of where you were mentioned and still owe a reply. No AI. Needs DiscordChatExporter's CLI on PATH as `dce` (or `DCE_PATH`) for `fetch`.
 
-Data lives in `DFILES_HOME`, set per device (default `%LOCALAPPDATA%\opb\discord-files`): `index.db` (SQLite with full-text search), `files\<year-month>\<channel>\` (downloaded attachments), `config.json`.
+Data lives in the archive folder (the nearest `.dfiles`, else `DFILES_HOME`, else `%LOCALAPPDATA%\flow-ctx\discord-files`): `index.db` (SQLite with full-text search), `files\<year-month>\<channel>\` (downloaded attachments), `config.json`.
 
 One archive is one Discord server. Another project gets its own archive from a `.dfiles` file in its root (untracked, one line: that archive's folder). `dfiles` and `tasks` use the nearest `.dfiles` up from the current folder before `DFILES_HOME`, so worktrees inside the project use it too. Each server has its own bot: put `"token_env": "ZGG_DISCORD_BOT_TOKEN"` (any name) in that archive's `config.json` and store the token in that user variable. Without `token_env` it is `TASKS_DISCORD_BOT_TOKEN`.
 

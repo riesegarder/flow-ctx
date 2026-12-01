@@ -1,11 +1,11 @@
 # tasks
 
-Trello cards as local Markdown work packets, plus a terminal workflow: triage, feed, blocked review, review flow, recordings and Discord posts. No AI, no dependencies beyond Python 3 and the `trello` CLI (`trello auth login` once).
+Trello cards as local Markdown work packets, plus a terminal workflow: triage, feed, blocked review, review flow, recordings and Discord posts. No AI, no dependencies beyond the `trello` CLI (`trello auth login` once).
 
 ## Setup (once per project folder)
 
 ```
-tasks init https://trello.com/b/BSxDCVPI/wanted-opb
+tasks init https://trello.com/b/<board id>/<name>
 tasks pull
 ```
 
@@ -21,7 +21,7 @@ Optional `.tasks.json` keys: `captures` (ShareX folder), `feed` (lists to triage
 
 ```
 tasks triage     # decide per card: do today / agent / give / later / blocked / already done / archive
-                 #   `tasks triage` = your cards + unassigned; `tasks triage Zentus` = his + unassigned; `--all` = everyone
+                 #   `tasks triage` = your cards + unassigned; `tasks triage Sam` = theirs + unassigned; `--all` = everyone
                  #   Every open card from every list except Done, every time, with its current decision shown (Enter keeps it); `--new` = only undecided cards
 tasks feed       # agent hand-offs first (prompt copied to clipboard), then your list one card at a time
 tasks blocked    # review what's blocked, record it on Trello, draft one batched message per person
@@ -37,8 +37,8 @@ tasks end        # wrap up; refuses while blocked items are unreviewed
 ## Assigning
 
 - Choosing **do today** or **agent** in triage makes the card yours: unassigned cards are assigned to you; if someone else has it you're asked to take it over or add yourself.
-- **give** (in triage) or `tasks give 69 Zentus` reassigns: it replaces the assignees, and the card leaves your lists unless you're included. `+Zentus` (or `tasks assign 69 Riese Zentus`) adds people instead. Several people per card are fine.
-- Assignment is a real Trello member on the card. People who aren't on the board yet (Idan, Sasha) get their owner label instead, with a note; invite them to the board and the next assignment uses real membership. `tasks people` shows who is on the board.
+- **give** (in triage) or `tasks give 69 Sam` reassigns: it replaces the assignees, and the card leaves your lists unless you're included. `+Sam` (or `tasks assign 69 Alex Sam`) adds people instead. Several people per card are fine.
+- Assignment is a real Trello member on the card. People who aren't on the board yet get their owner label instead, with a note; invite them to the board and the next assignment uses real membership. `tasks people` shows who is on the board.
 - Names come from the `roster` in `.tasks.json` (name, aliases, owner label) plus the board's members. `me` is detected from your Trello login.
 
 ## Commands
@@ -65,7 +65,7 @@ tasks end        # wrap up; refuses while blocked items are unreviewed
 
 ## Spinner and colors
 
-Every wait (Trello calls, uploads, Discord posts, thumbnails, clipboard) shows a colored spinner with what it's doing ("Assigning #69 to Zentus · Looking up board members…"), a progress counter on long pulls, and an elapsed-seconds counter after 1.5s. It only draws in a real terminal, on stderr, so scripts and agents are unaffected. `NO_COLOR=1` removes colors, `TASKS_NO_SPINNER=1` turns it off.
+Every wait (Trello calls, uploads, Discord posts, thumbnails, clipboard) shows a colored spinner with what it's doing ("Assigning #69 to Sam · Looking up board members…"), a progress counter on long pulls, and an elapsed-seconds counter after 1.5s. It only draws in a real terminal, on stderr, so scripts and agents are unaffected. `NO_COLOR=1` removes colors, `TASKS_NO_SPINNER=1` turns it off.
 
 ## Token use
 
@@ -99,7 +99,7 @@ Outside the menus: `tasks comment 104 "text" [--file f] [--pick] [--rec]`. Files
 ## Closing the loop on Discord
 
 When you finish a card, tell the requester where they asked:
-- `tasks submit 69 -m "note" --discord`: the bot ("Riese (tasks)") **replies under the original message**. A reply already notifies the author, so there's no extra @mention. The origin is the newest Discord message linked on the card that someone else wrote (needs `dfiles fetch` to have indexed it); if several, you're asked which.
+- `tasks submit 69 -m "note" --discord`: the project's bot **replies under the original message**. A reply already notifies the author, so there's no extra @mention. The origin is the newest Discord message linked on the card that someone else wrote (needs `dfiles fetch` to have indexed it); if several, you're asked which.
 - `--discord ping`: the reply plus an explicit @mention. `--discord webhook`: the old channel post through the webhook.
 - `tasks notify 69 [-m note] [--ping|--webhook] [--file f]`: same without submitting.
 - The card is submitted even if the Discord notice fails (it tells you how to retry). Each reply is recorded as a Trello comment with its Discord link, and in `.tasks-state.json` (`loops`) for the upcoming review-reply step.
@@ -132,7 +132,7 @@ On any proposal in `tasks reviews`, **c** copies the same prompt to the clipboar
 One AI call that reads everything new on Discord and proposes what to change on the board. It is **not free**: it always shows the orange `TOKENS` warning with an estimate first, and you choose how to run it.
 
 1. **Refresh:** it runs `dfiles fetch` (seconds when little is new) and refreshes the board, so Claude sees current card statuses. `--no-fetch` skips both.
-2. **Gather:** every new message in your task channels (the `tasks` kind in `dfiles channels`, PROGRAMMING and its threads for now), including your own messages for context and replies to your Discord review notices. Bots and messages already linked from a Trello card are left out. Handled messages never come back. The default window starts at your last completed intake (3 days the first time); `--since 12h|3d|2w|date` overrides it. At most about 80,000 characters are sent (newest first), and the warning says if older messages were left for the next run.
+2. **Gather:** every new message in your task channels (the `tasks` kind in `dfiles channels` and their threads), including your own messages for context and replies to your Discord review notices. Bots and messages already linked from a Trello card are left out. Handled messages never come back. The default window starts at your last completed intake (3 days the first time); `--since 12h|3d|2w|date` overrides it. At most about 80,000 characters are sent (newest first), and the warning says if older messages were left for the next run.
 3. **Warn, then choose:** `y` runs Claude now (one `claude -p` call: no tools, no MCP servers, the sonnet model, nothing saved), `c` copies the prompt for your own Claude session (free from this tool's side), `v` pastes an answer you already have, `n` cancels. `--list` shows how much is new and what a run would cost without sending anything.
 4. **Proposals:** Claude answers with a short summary and a numbered list of actions: **NEW CARD** (title, checklist, the source messages), **UPDATE** an existing card (extra requirements and/or a comment) and **MOVE** a card (For Review, Done, back to In Progress, with the evidence). Anything that references an unknown card or list is dropped. Nothing is applied until you say so:
    - `a` apply all pending (asks y/n), or numbers like `1 3` to apply just those,
