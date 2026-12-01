@@ -548,10 +548,9 @@ def on_hook(p, h, poster=None):
         if h.get("notification_type") == "idle_prompt" or "waiting for your input" in msg.lower():
             return None
         text = "⚠️ **Needs you:** " + (msg or "waiting")
-    poster = poster or Poster(p)
-    if not text or not (state.is_on() or poster.dry):
+    if not text or not (state.is_on() or (poster and poster.dry)):
         return None
-    poster.send(who, text)
+    (poster or Poster(p)).send(who, text)
     return text
 
 
