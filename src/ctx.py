@@ -122,6 +122,11 @@ def cmd_sync(a):
                 [f"{n(s['deleted'])} comments deleted"] if s["deleted"] else [])
             lines.append(f"{paint('trello', 'head')}   {s['board']} · " + ", ".join(parts) + " · " + ", ".join(hist))
 
+    import index
+
+    progress.update("grouping conversations")
+    index.refresh(con, p.config.get("conversation_gap_minutes"))
+    progress.done()
     held.close()
     calls = sum(c.calls for c in clients)
     waited = sum(c.waited for c in clients)
@@ -178,6 +183,45 @@ def parser():
     g.add_argument("--discord", action="store_true", help="only Discord")
     g.add_argument("--trello", action="store_true", help="only Trello")
     s.set_defaults(fn=cmd_sync)
+    import timeparse
+
+    def reading(name, help_, fn):
+        s = sub.add_parser(name, help=help_)
+        s.set_defaults(fn=lambda a: getattr(__import__("reading"), fn)(a))
+        return s
+
+    s = reading("new", "what happened since the last `ctx new`, by conversation, and the cards that changed", "cmd_new")
+    timeparse.add_args(s)
+    s.add_argument("--limit", type=int, default=25, help="conversations to list (default 25)")
+    s.add_argument("--all", action="store_true", help="list every conversation")
+    s = reading("changes", "plan changes on the board: descriptions, checklists, moves, comments", "cmd_changes")
+    timeparse.add_args(s)
+    s = reading("show", "one thing with its surroundings: a Discord link or id, a card link or #12, c17, f42", "cmd_show")
+    s.add_argument("ref", nargs="+")
+    s.add_argument("--around", type=int, default=15, help="messages around a message in a long conversation (default 15)")
+    s.add_argument("--history", type=int, default=30, help="card changes to list (default 30)")
+    s.add_argument("--all", action="store_true", help="the whole conversation / every card change")
+    s.add_argument("--ids", action="store_true", help="show message ids")
+    s.add_argument("--open", action="store_true", help="for a file: open it")
+    s.add_argument("--folder", action="store_true", help="for a file: show it in Explorer")
+    s.add_argument("--frames", type=int, nargs="?", const=6, help="for a video: save N stills (default 6) and list them")
+    s = reading("find", "search messages, cards, comments, files and saved links", "cmd_find")
+    s.add_argument("words", nargs="+", help='words (all must match, prefixes count); "quoted phrase" for exact')
+    s.add_argument("--from", dest="who", help="only this person")
+    s.add_argument("--in", dest="within", help="only this channel or thread (name, part of it)")
+    s.add_argument("--messages", action="store_true", help="only Discord messages")
+    s.add_argument("--cards", action="store_true", help="only Trello cards and comments")
+    s.add_argument("--files", action="store_true", help="only files and links")
+    s.add_argument("--newest", action="store_true", help="newest first instead of best match")
+    s.add_argument("--limit", type=int, default=15)
+    s.add_argument("--ids", action="store_true", help="show message ids")
+    timeparse.add_args(s)
+    s = reading("from", "everything one person said or changed (default: the last 7 days)", "cmd_from")
+    s.add_argument("person")
+    timeparse.add_args(s)
+    s.add_argument("--limit", type=int, default=200, help="messages to show (default 200)")
+    s.add_argument("--all", action="store_true")
+    s.add_argument("--ids", action="store_true", help="show message ids")
     s = sub.add_parser("setup", help="what this repo and device still need")
     s.set_defaults(fn=lambda a: __import__("setup_check").main())
     s = sub.add_parser("token", help="the bot token and Trello keys on this device")
@@ -203,6 +247,10 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("\nctx: stopped", file=sys.stderr)
         return 130
+    finally:
+        import store
+
+        store.close_all()
     return 0
 
 

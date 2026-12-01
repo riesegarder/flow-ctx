@@ -10,6 +10,7 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 
+import index
 import net
 import store
 from out import Fail, die, n
@@ -393,6 +394,7 @@ class Sync:
                      reply_channel, deleted, seen, raw) VALUES (?,?,?,?,?,?,?,?,?,0,?,?)""",
                 (mid, cid, num(a.get("id")), m.get("timestamp") or snowflake_time(mid).isoformat(), m.get("edited_timestamp"),
                  m.get("type"), m.get("content") or "", reply, num(ref.get("channel_id")) if reply else None, self.run_id, json.dumps(m)))
+            index.index_message(con, mid, m)
             for at in m.get("attachments") or []:
                 con.execute("INSERT OR REPLACE INTO d_attachments VALUES (?,?,?,?,?,?,?,?)",
                             (int(at["id"]), mid, at.get("filename"), at.get("url"), at.get("size"), at.get("content_type"),

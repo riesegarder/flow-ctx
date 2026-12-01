@@ -1,7 +1,6 @@
 """ctx.db: the local copy. Discord ids are stored as integers so they sort by time."""
 import sqlite3
 
-SCHEMA_VERSION = 1
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -51,8 +50,44 @@ CREATE TABLE IF NOT EXISTS syncs(
 """
 
 
+# each entry upgrades the copy by one version; never edit one that has shipped
+MIGRATIONS = [
+    SCHEMA,
+    """
+    ALTER TABLE d_messages ADD COLUMN convo INTEGER;
+    CREATE INDEX d_messages_convo ON d_messages(convo, id);
+    ALTER TABLE d_channels ADD COLUMN grouped TEXT;
+    CREATE TABLE convos(n INTEGER PRIMARY KEY AUTOINCREMENT, first_id INTEGER UNIQUE, channel_id INTEGER);
+    CREATE INDEX convos_channel ON convos(channel_id);
+    CREATE VIRTUAL TABLE m_fts USING fts5(text, tokenize='unicode61 remove_diacritics 2');
+    CREATE VIRTUAL TABLE t_fts USING fts5(kind UNINDEXED, ref UNINDEXED, card_id UNINDEXED, text, tokenize='unicode61 remove_diacritics 2');
+    CREATE TABLE files(
+      n INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE, kind TEXT, url TEXT, name TEXT, mime TEXT,
+      source TEXT, source_id TEXT, card_id TEXT, channel_id INTEGER, author TEXT, ts TEXT,
+      status TEXT DEFAULT 'pending', error TEXT, tries INTEGER DEFAULT 0, path TEXT, size INTEGER, original_size INTEGER,
+      compressed INTEGER DEFAULT 0, title TEXT, text_path TEXT, done_at TEXT);
+    CREATE INDEX files_source ON files(source, source_id);
+    CREATE INDEX files_status ON files(status);
+    CREATE VIRTUAL TABLE f_fts USING fts5(text, tokenize='unicode61 remove_diacritics 2');
+    """,
+]
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
+OPEN = []
+
+
+def close_all():
+    while OPEN:
+        try:
+            OPEN.pop().close()
+        except sqlite3.Error:
+            pass
+
+
 def connect(path):
     con = sqlite3.connect(path, timeout=60, check_same_thread=False)
+    OPEN.append(con)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA synchronous=NORMAL")
@@ -63,9 +98,11 @@ def connect(path):
         from out import die
 
         die(f"{path} was written by a newer ctx (schema {have}); update ctx (rokit) or sync into a fresh folder")
-    con.executescript(SCHEMA)
-    con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-    con.commit()
+    for v in range(have, SCHEMA_VERSION):
+        con.executescript("BEGIN;" + MIGRATIONS[v] + f";PRAGMA user_version={v + 1};COMMIT;")
+    if have == 0:
+        set_meta(con, "fts_built", "1")  # a new copy is indexed as it is written
+        con.commit()
     return con
 
 

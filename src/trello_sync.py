@@ -4,6 +4,7 @@ The last RECHECK_DAYS of actions are read again on every sync to catch edited an
 import json
 from datetime import datetime, timedelta, timezone
 
+import index
 import net
 from out import Fail, die
 
@@ -100,6 +101,7 @@ def run(project, con, api, progress, full=False, now=None):
     for aid in have:
         if aid not in seen:
             deleted += con.execute("UPDATE t_actions SET deleted=1 WHERE id=? AND deleted=0 AND type='commentCard'", (aid,)).rowcount
+    index.index_trello(con, bid)
     con.commit()
     return {"board": board.get("name") or bid, "cards": len(cards), "open": sum(1 for c in cards if not c.get("closed")),
             "changed": changed, "new_cards": sum(1 for i in ids if i not in known) if known else 0, "gone": len(gone),

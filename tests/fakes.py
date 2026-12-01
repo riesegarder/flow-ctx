@@ -31,7 +31,7 @@ class Stop(Exception):
 class FakeDiscord:
     def __init__(self):
         self.guild = {"id": GUILD, "name": "Test Server", "owner_id": "1",
-                      "roles": [{"id": GUILD, "permissions": str(EVERYONE_VIEW)}]}
+                      "roles": [{"id": GUILD, "name": "@everyone", "permissions": str(EVERYONE_VIEW)}]}
         self.member = {"user": {"id": BOT}, "roles": []}
         self.channels = []
         self.active = []

@@ -8,7 +8,7 @@ for _s in (sys.stdout, sys.stderr):
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
 
-SGR = {"ok": "38;5;114", "bad": "38;5;203", "dim": "38;5;245", "head": "1;38;5;117", "cmd": "38;5;221", "warn": "38;5;215"}
+SGR = {"ok": "38;5;114", "bad": "38;5;203", "dim": "38;5;245", "head": "1;38;5;117", "cmd": "38;5;221", "warn": "38;5;215", "name": "1;38;5;223"}
 
 
 class Fail(Exception):
