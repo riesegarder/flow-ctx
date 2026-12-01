@@ -21,6 +21,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import secret
+
 TRELLO = os.environ.get("TRELLO_CLI") or shutil.which("trello") or "trello"
 CONFIG = ".tasks.json"
 DEFAULTS = {
@@ -46,16 +48,11 @@ def die(msg, code=1):
 
 
 def dfiles_home():
-    """Same lookup as dfiles: nearest .dfiles file (holds the data folder), else DFILES_HOME, else the default."""
-    for d in (Path.cwd(), *Path.cwd().parents):
-        if (d / ".dfiles").is_file():
-            return Path((d / ".dfiles").read_text(encoding="utf-8-sig").strip())
-    return Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "flow-ctx" / "discord-files")
+    return secret.archive_home()
 
 
 def archive_config():
-    cfg = dfiles_home() / "config.json"
-    return json.loads(cfg.read_text(encoding="utf-8-sig")) if cfg.exists() else {}
+    return secret.archive_config()
 
 
 def discord_guild(p):
@@ -78,9 +75,9 @@ def self_command(tool, *args):
 
 
 def bot_token(why=""):
-    """The bot token for this project's archive: config.json's "token_env" names the variable."""
-    var = archive_config().get("token_env") or "TASKS_DISCORD_BOT_TOKEN"
-    return os.environ.get(var) or die(f"set {var} (the bot token){why}")
+    """The bot token for this project's archive (Credential Manager, token_cmd or env, see secret.py)."""
+    cfg = archive_config()
+    return secret.bot_token(cfg) or die(secret.how_to_set(cfg, dfiles_home() / "config.json") + why)
 
 
 # ---------------------------------------------------------------- spinner / status line
@@ -289,8 +286,8 @@ MEMBER_FIELDS = "fullName,username"
 
 
 def creds():
-    key = os.environ.get("TRELLO_API_KEY") or os.environ.get("TRELLO_KEY")
-    token = os.environ.get("TRELLO_TOKEN")
+    key = secret.trello("trello-key")
+    token = secret.trello("trello-token")
     return (key, token) if key and token else None
 
 
@@ -303,7 +300,7 @@ def rest(path, _method="GET", **params):
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.load(r)
     except urllib.error.HTTPError as e:
-        hint = " (check TRELLO_API_KEY and TRELLO_TOKEN)" if e.code in (400, 401) else ""
+        hint = " (check the Trello key and token: `flow-ctx token status`)" if e.code in (400, 401) else ""
         die(f"Trello API {e.code} on {path}{hint}")
     except urllib.error.URLError as e:
         die(f"cannot reach Trello: {e.reason}")

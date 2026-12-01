@@ -4,7 +4,7 @@ Every file and link sent in your Discord server, searchable from the terminal, p
 
 Data lives in the archive folder (the nearest `.dfiles`, else `DFILES_HOME`, else `%LOCALAPPDATA%\flow-ctx\discord-files`): `index.db` (SQLite with full-text search), `files\<year-month>\<channel>\` (downloaded attachments), `config.json`.
 
-One archive is one Discord server. Another project gets its own archive from a `.dfiles` file in its root (untracked, one line: that archive's folder). `dfiles` and `tasks` use the nearest `.dfiles` up from the current folder before `DFILES_HOME`, so worktrees inside the project use it too. Each server has its own bot: put `"token_env": "ZGG_DISCORD_BOT_TOKEN"` (any name) in that archive's `config.json` and store the token in that user variable. Without `token_env` it is `TASKS_DISCORD_BOT_TOKEN`.
+One archive is one Discord server. Another project gets its own archive from a `.dfiles` file in its root (untracked, one line: that archive's folder). `dfiles` and `tasks` use the nearest `.dfiles` up from the current folder before `DFILES_HOME`, so worktrees inside the project use it too. Each server has its own bot: put `"token": "zgg"` (any name) in that archive's `config.json` and save the token per device with `flow-ctx token set zgg`; `token_cmd` and `token_env` are the other options (README, "Secrets per device").
 
 ## Trello attachments
 
@@ -26,7 +26,7 @@ Every file gets tags worked out from where it was posted and the words around it
 
 1. Create a Discord bot with Message Content Intent, invite it with View Channels + Read Message History.
 2. Give its role access to private categories/channels (View Channel + Read Message History on the category and any channel with its own overrides).
-3. `[Environment]::SetEnvironmentVariable("TASKS_DISCORD_BOT_TOKEN", "...", "User")`, restart the terminal.
+3. `flow-ctx token set <name>` with `"token": "<name>"` in `config.json` (or `TASKS_DISCORD_BOT_TOKEN` as a user environment variable, then restart the terminal).
 
 ## Commands
 

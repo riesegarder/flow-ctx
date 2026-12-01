@@ -6,7 +6,7 @@ Data lives in DFILES_HOME, set per device (default %LOCALAPPDATA%\\flow-ctx\\dis
   files\\        downloaded attachments, by month and channel
   config.json   which channels count (kinds), who "you" are, limits
 Run `dfiles -h` for the commands. `dfiles fetch` pulls new messages with the bot token
-(TASKS_DISCORD_BOT_TOKEN, or the variable named by "token_env" in config.json) through DiscordChatExporter.
+(see secret.py for where it comes from) through DiscordChatExporter.
 """
 import argparse
 import contextlib
@@ -31,16 +31,10 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-
-def find_home():
-    """Nearest .dfiles file up from the current folder (one line: the data folder) picks a per-project archive."""
-    for d in (Path.cwd(), *Path.cwd().parents):
-        if (d / ".dfiles").is_file():
-            return Path((d / ".dfiles").read_text(encoding="utf-8-sig").strip())
-    return Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "flow-ctx" / "discord-files")
+import secret
 
 
-HOME = find_home()
+HOME = secret.archive_home()
 DB_PATH = HOME / "index.db"
 CONFIG_PATH = HOME / "config.json"
 FILES = HOME / "files"
@@ -425,8 +419,8 @@ def download_all(con, pending):
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
             headers = {"User-Agent": UA}
-            if re.match(r"^https://(api\.)?trello\.com/", url) and os.environ.get("TRELLO_API_KEY"):
-                headers["Authorization"] = f'OAuth oauth_consumer_key="{os.environ["TRELLO_API_KEY"]}", oauth_token="{os.environ.get("TRELLO_TOKEN", "")}"'
+            if re.match(r"^https://(api\.)?trello\.com/", url) and secret.trello("trello-key"):
+                headers["Authorization"] = f'OAuth oauth_consumer_key="{secret.trello("trello-key")}", oauth_token="{secret.trello("trello-token") or ""}"'
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
                 shutil.copyfileobj(r, f)
@@ -478,7 +472,7 @@ def forward_candidates(con, again=False):
 def scan_forwards(cfg, con, pending, stats, again=False):
     """Ask Discord about empty replies: a forward keeps its files and text in message_snapshots. Returns how many forwards had files."""
     cands = forward_candidates(con, again)
-    token = os.environ.get(token_var())
+    token = secret.bot_token(cfg) if cands else None
     if not cands or not token:
         return 0
     found = 0
@@ -523,8 +517,7 @@ def scan_forwards(cfg, con, pending, stats, again=False):
 
 def cmd_forwards(a):
     cfg, con = load_config(), connect()
-    if not os.environ.get(token_var()):
-        token_or_die()
+    token_or_die()
     stats = {"messages": 0, "files": 0, "links": 0, "too_big": 0}
     pending = []
     n = len(forward_candidates(con, a.again))
@@ -536,7 +529,7 @@ def cmd_forwards(a):
 
 # ---------------------------------------------------------------- Trello attachments (files cards carry, with the card as context)
 def trello_get(path, **params):
-    q = urllib.parse.urlencode({"key": os.environ["TRELLO_API_KEY"], "token": os.environ["TRELLO_TOKEN"], **params})
+    q = urllib.parse.urlencode({"key": secret.trello("trello-key"), "token": secret.trello("trello-token"), **params})
     req = urllib.request.Request(f"https://api.trello.com/1{path}?{q}", headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)
@@ -558,9 +551,9 @@ def card_context(c, list_name, comments):
 
 def fetch_trello(cfg, con, download=True, again=False, loud=False):
     board = (cfg.get("trello") or {}).get("board")
-    if not board or not os.environ.get("TRELLO_API_KEY") or not os.environ.get("TRELLO_TOKEN"):
+    if not board or not secret.trello("trello-key") or not secret.trello("trello-token"):
         if loud:
-            die("needs TRELLO_API_KEY and TRELLO_TOKEN, and a board id under \"trello\": {\"board\": ...} in config.json")
+            die("needs the Trello key and token (`flow-ctx token set trello-key` and `trello-token`, or TRELLO_API_KEY and TRELLO_TOKEN), and a board id under \"trello\": {\"board\": ...} in config.json")
         return None
     try:
         with busy("Reading Trello cards"):
@@ -1166,17 +1159,9 @@ def cmd_mentions(a):
 
 
 # ---------------------------------------------------------------- Discord API + channels
-def token_var():
-    """Each archive can name its own bot's token variable in config.json ("token_env")."""
-    cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig")) if CONFIG_PATH.exists() else {}
-    return cfg.get("token_env") or "TASKS_DISCORD_BOT_TOKEN"
-
-
 def token_or_die():
-    t = os.environ.get(token_var())
-    if not t:
-        die(f"set {token_var()} (user environment variable) with your bot token, then restart the terminal")
-    return t
+    cfg = load_config()
+    return secret.bot_token(cfg) or die(secret.how_to_set(cfg, CONFIG_PATH))
 
 
 def api_get(path, token):
