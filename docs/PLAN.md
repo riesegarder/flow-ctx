@@ -146,6 +146,14 @@ Pinned per repo with rokit as `ctx = "riesegarder/flow-ctx@x.y.z"`. One exe, sta
 5. **Agents**: the ctx skill and the research subagent.
 6. **Projects**: ZGG first (fresh, new bot), then wanted-opb moved over.
 
+Steps 1 to 5 are built (0.2.0). A few things work differently from what's written above:
+
+- Google Drive file links are downloaded as files.
+- `ctx agents --write` puts the skill and subagent into a repo.
+- `"me"` in the config flags conversations that mention you.
+- `"files": {"download": false}` turns downloads off for a project.
+- wanted-opb's old archive isn't moved: ctx downloads everything again into `.flow-ctx/`, so the old folder stays as the backup until you delete it.
+
 ## Decided
 
 - `ctx new` moves its "since" forward on every run; `--since` reaches further back.

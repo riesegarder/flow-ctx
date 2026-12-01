@@ -11,7 +11,11 @@ SRC = ROOT / "src"
 version = re.search(r'^VERSION = "([^"]+)"', (SRC / "ctx.py").read_text(encoding="utf-8"), re.M).group(1)
 
 # commands import their modules when run, so name them for PyInstaller's analysis
-hidden = [x for m in ("discord_sync", "trello_sync", "setup_check", "project", "secret", "store", "net") for x in ("--hidden-import", m)]
+MODULES = ("discord_sync", "trello_sync", "setup_check", "project", "secret", "store", "net", "index", "live", "reading", "view",
+           "timeparse", "files", "agents")
+hidden = [x for m in MODULES for x in ("--hidden-import", m)]
+# yt-dlp is bundled for video links; it loads its extractors by name
+hidden += ["--collect-submodules", "yt_dlp"]
 subprocess.run([sys.executable, "-m", "PyInstaller", "--onefile", "--noconfirm", "--clean", "--name", "flow-ctx",
                 "--paths", str(SRC), *hidden, str(SRC / "ctx.py")], cwd=ROOT, check=True)
 

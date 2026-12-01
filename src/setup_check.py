@@ -77,13 +77,33 @@ def main():
         last = {r[0]: r for r in con.execute("SELECT source, MAX(finished), ok FROM syncs WHERE finished IS NOT NULL GROUP BY source")}
         msgs = con.execute("SELECT COUNT(*) FROM d_messages").fetchone()[0]
         cards = con.execute("SELECT COUNT(*) FROM t_cards").fetchone()[0]
-        s.step(bool(last), "synced: " + ", ".join(f"{k} {v[1][:16].replace('T', ' ')} UTC" for k, v in last.items())
+        from view import stamp
+
+        s.step(bool(last), "synced: " + ", ".join(f"{k} {stamp(v[1])}" for k, v in last.items())
                + f" · {n(msgs)} messages, {n(cards)} cards", ["$ ctx sync"])
         part = con.execute("SELECT COUNT(*) FROM d_channels WHERE readable=1 AND gone=0 AND backfill_done=0 AND type IN (0,2,5,10,11,12,13)").fetchone()[0]
         if part:
             s.step(False, f"{n(part)} channels still have older history to read (a sync was stopped)", ["$ ctx sync"])
     else:
         s.step(False, "first sync (the whole history; slow once, quick after)", ["$ ctx sync"])
+    if p and p.db_path.exists():
+        import live
+
+        con2 = store.connect(p.db_path)
+        s.step(True if live.watcher_on(con2) else None, "watcher keeping the copy live" if live.watcher_on(con2) else
+               "watcher (starts on its own with the next ctx command; `ctx watch --status`)", [])
+
+    s.head("5. Agents (optional)")
+    if p:
+        import agents
+        import live
+
+        st = agents.status(p.root)
+        s.step(True if all(v == "ok" for v in st.values()) else None, "ctx skill and ctx-research subagent in .claude/",
+               ["$ ctx agents --write", "(then commit .claude/skills/ctx and .claude/agents/ctx-research.md)"])
+        hook = live.hook_installed(p.root)
+        s.step(True if hook else None, f"pulse hook: {hook}" if hook else "pulse hook (tells agents what changed between turns)",
+               ["add to .claude/settings.json (merge with hooks already there):", "  " + agents.HOOK])
     comp = p and (p.config.get("files") or {}).get("compress")
     if comp:
         s.step(bool(shutil.which("ffmpeg")), "ffmpeg on PATH (video compression is on in this project)", ["$ winget install Gyan.FFmpeg"])
