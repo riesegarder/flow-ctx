@@ -1,7 +1,6 @@
+build/
+dist/
+*.spec
 __pycache__/
 *.pyc
-# flow keeps per-machine state in %LOCALAPPDATA%\flow; never commit these if an old copy lands here
-flow/config.json
-flow/state.json
-flow/leases.json
 *.log
