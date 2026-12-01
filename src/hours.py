@@ -8,7 +8,6 @@ import urllib.request
 
 core = None
 
-DEFAULT_ME = "1172075433878097930"
 UA = "DiscordBot (https://github.com/tasks, 1.0)"
 
 
@@ -32,13 +31,6 @@ def api_get(path, token):
         except (urllib.error.URLError, OSError) as e:
             core.die(f"could not reach Discord: {e}")
     core.die("Discord kept rate-limiting the request, try again in a minute")
-
-
-def guild_id():
-    try:
-        return json.load(open(core.dfiles_home() / "config.json", encoding="utf-8-sig"))["guild"]
-    except (OSError, KeyError, ValueError):
-        core.die("could not read the guild id from dfiles' config.json (run `dfiles fetch` once)")
 
 
 def iso(ts):
@@ -123,9 +115,9 @@ def fetch_logs(token, channel_id, since):
     return msgs
 
 
-def find_channels(token, cfg):
-    h = cfg.get("hours", {})
-    chans = api_get(f"/guilds/{guild_id()}/channels", token)
+def find_channels(token, p):
+    h = p.cfg.get("hours", {})
+    chans = api_get(f"/guilds/{core.discord_guild(p)}/channels", token)
     log = h.get("log_channel") or next((c["id"] for c in chans if c["type"] in (0, 5) and c["name"].strip("-= ").lower().endswith("mod-logs")), None)
     vc = h.get("voice_channel") or next((c["id"] for c in chans if c["type"] == 2 and c["name"].strip("-= ").lower() == "work"), None)
     if not log:
@@ -173,11 +165,11 @@ def render(sessions, days_back, now=None):
 def cmd_hours(a):
     p = core.Project()
     token = core.bot_token()
-    me = p.cfg.get("discord_me", DEFAULT_ME)
+    me = core.discord_me(p)
     span = max(35, a.days + 2)
     since = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=span)
     with core.busy("Reading mod-logs"):
-        log, vc = find_channels(token, p.cfg)
+        log, vc = find_channels(token, p)
         msgs = fetch_logs(token, log, since)
     sessions = sessions_from_messages(msgs, me, vc)
     print(render(sessions, a.days))

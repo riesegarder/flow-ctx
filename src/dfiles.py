@@ -1,7 +1,7 @@
 """dfiles: every file and link sent in your Discord server, searchable from the terminal,
 plus a list of where you were mentioned and still owe a reply.
 
-Data lives in DFILES_HOME, set per device (default %LOCALAPPDATA%\\opb\\discord-files):
+Data lives in DFILES_HOME, set per device (default %LOCALAPPDATA%\\flow-ctx\\discord-files):
   index.db      SQLite index (messages, files, links, mentions, full-text search)
   files\\        downloaded attachments, by month and channel
   config.json   which channels count (kinds), who "you" are, limits
@@ -37,7 +37,7 @@ def find_home():
     for d in (Path.cwd(), *Path.cwd().parents):
         if (d / ".dfiles").is_file():
             return Path((d / ".dfiles").read_text(encoding="utf-8-sig").strip())
-    return Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "opb" / "discord-files")
+    return Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "flow-ctx" / "discord-files")
 
 
 HOME = find_home()
@@ -50,9 +50,9 @@ API = "https://discord.com/api/v10"
 UA = "DiscordBot (https://github.com/dfiles, 1.0)"
 
 DEFAULT_CONFIG = {
-    "guild": "1551415207039861013",
-    "me": {"id": "1172075433878097930", "name": "Riese", "roles": ["Lead Programmer", "Programmer"]},
-    "kinds": {"category:1567717269365203115": "tasks"},
+    "guild": None,
+    "me": {"id": None, "name": "", "roles": []},
+    "kinds": {},
     "default_kind": "files",
     "known": [],
     "max_download_mb": 200,
@@ -277,6 +277,15 @@ def load_config():
     if not CONFIG_PATH.exists():
         CONFIG_PATH.write_text(json.dumps(DEFAULT_CONFIG, indent=2), encoding="utf-8")
     return {**DEFAULT_CONFIG, **json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))}
+
+
+def need(cfg, *keys):
+    """Settings a command can't work without; there is no default server or user."""
+    missing = [k for k in keys if not (cfg["me"].get("id") if k == "me" else cfg.get(k))]
+    if missing:
+        what = {"guild": '"guild": "<server id>"', "me": '"me": {"id": "<your user id>", "name": "...", "roles": [...]}'}
+        die(f"set {' and '.join(what[k] for k in missing)} in {CONFIG_PATH} (Discord: Developer Mode on, right-click the server / your name, Copy ID)")
+    return cfg
 
 
 def save_config(cfg):
@@ -640,8 +649,8 @@ DEFAULT_TAGGING = {
         "archive": [".zip", ".rar", ".7z"],
         "place": [".rbxl", ".rbxlx"],
     },
-    # extra names for a character/tag: {"zoro": ["zorro", "roronoa"]}
-    "aliases": {"zoro": ["zorro", "roronoa"]},
+    # extra names for a character/tag, set per archive in config.json: {"zoro": ["zorro", "roronoa"]}
+    "aliases": {},
     # categories whose channels are characters (each channel name becomes a character tag)
     "character_categories": ["character"],
 }
@@ -1195,7 +1204,7 @@ TEXTY = (0, 2, 5, 13, 15)
 
 
 def cmd_channels(a):
-    cfg = load_config()
+    cfg = need(load_config(), "guild")
     token = token_or_die()
     chans = api_get(f"/guilds/{cfg['guild']}/channels", token)
     cats = sorted([c for c in chans if c["type"] == 4], key=lambda c: c["position"])
@@ -1245,7 +1254,7 @@ def cmd_channels(a):
 
 # ---------------------------------------------------------------- commands: ingest / fetch
 def cmd_import(a):
-    cfg = load_config()
+    cfg = need(load_config(), "me")
     con = connect()
     paths = []
     for p in a.paths:
@@ -1277,7 +1286,7 @@ def show_waiting_mentions(con):
 
 
 def cmd_fetch(a):
-    cfg = load_config()
+    cfg = need(load_config(), "guild", "me")
     token = token_or_die()
     chans = api_get(f"/guilds/{cfg['guild']}/channels", token)
     cats = {c["id"]: c for c in chans if c["type"] == 4}

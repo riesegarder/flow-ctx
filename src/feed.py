@@ -460,7 +460,7 @@ def claim(p, n):
 
 def give(p, st, n, text=None):
     if text is None:
-        text = prompt_line("  assign to (Zentus | Riese Zentus | +Zentus adds instead of replaces; blank cancels) > ")
+        text = prompt_line("  assign to (Sam | Alex Sam | +Sam adds instead of replaces; blank cancels) > ")
     names, add = parse_names(text)
     if not names:
         return None
@@ -972,7 +972,7 @@ def comment_flow(p, st, n, text=None, files=None):
     hosted = [info for info in (attach_to_trello(c["id"], f) for f in files) if info]
     body = text + (f"\n\n(attached: {', '.join(f.name for f in files)})" if files else "")
     for l in hosted:
-        body += f"\n{l['name']}: {l['url']} (temporary link, valid until {l['expires']}; if it is broken, it expired. Ask Riese to re-send)"
+        body += f"\n{l['name']}: {l['url']} (temporary link, valid until {l['expires']}; if it is broken, it expired. Ask {get_me(p)} to re-send)"
     core.tr("comments", "add", "--card", c["id"], "--text", body)
     core.refresh(p, c["id"])
     core.ok(f"#{n}: comment posted" + (f" with {len(files)} attachment(s)" if files else ""))
@@ -1310,7 +1310,7 @@ def dfiles_db():
 def origins(p, c):
     """Discord messages linked on the card that someone else wrote, newest first."""
     db = dfiles_db()
-    me_id = p.cfg.get("discord_me", "1172075433878097930")
+    me_id = core.discord_me(p)
     out, seen = [], set()
     for l in c.get("links", []):
         m = re.match(r"discord://-/channels/(\d+)/(\d+)/(\d+)", l["url"])
@@ -1348,7 +1348,7 @@ def notify_reply(p, st, n, c, mode, message, files, links=()):
     token = core.bot_token(" to reply on Discord")
     text = f"\u2705 **#{n} {c['name']}** is ready for review.\n" + (message + "\n" if message else "") + c["url"]
     for l in links:
-        text += f"\n{l['name']}: {l['url']} (temporary link, valid until {l['expires']}; if it is broken, it expired. Ask Riese to re-send)"
+        text += f"\n{l['name']}: {l['url']} (temporary link, valid until {l['expires']}; if it is broken, it expired. Ask {get_me(p)} to re-send)"
     payload = {
         "content": text[:1900],
         "message_reference": {"message_id": pick["message"], "channel_id": pick["channel"], "guild_id": pick["guild"], "fail_if_not_exists": False},
@@ -1391,7 +1391,7 @@ def notify(p, st, n, c, mode, message, files, links=()):
     hosted = {l["name"] for l in links}
     files = [f for f in files if f.name not in hosted]
     if mode == "webhook":
-        lines = [f"**#{n} {c['name']}** is ready for review", message or "", c["url"]] + [f"{l['name']}: {l['url']} (temporary link, valid until {l['expires']}; if it is broken, it expired. Ask Riese to re-send)" for l in links]
+        lines = [f"**#{n} {c['name']}** is ready for review", message or "", c["url"]] + [f"{l['name']}: {l['url']} (temporary link, valid until {l['expires']}; if it is broken, it expired. Ask {get_me(p)} to re-send)" for l in links]
         discord_post("\n".join(x for x in lines if x), files)
     else:
         notify_reply(p, st, n, c, mode, message, files, links)
@@ -1734,14 +1734,14 @@ def setup(core_mod, add):
     sp.add_argument("items", nargs="*", help="person names and/or list names (default: you + unassigned cards in In Progress, To Do)")
     sp.add_argument("--all", action="store_true", help="everyone's cards, not just yours and unassigned")
     sp.add_argument("--new", action="store_true", help="only cards you haven't decided on yet")
-    sp = add("assign", cmd_assign, "add assignees: tasks assign 69 Riese Zentus")
+    sp = add("assign", cmd_assign, "add assignees: tasks assign 69 Alex Sam")
     sp.add_argument("n")
     sp.add_argument("names", nargs="+")
     sp = add("give", cmd_give, "reassign (replaces assignees; the card leaves your lists unless you're included)")
     sp.add_argument("n")
     sp.add_argument("names", nargs="+")
     add("people", cmd_people, "who can be assigned, and whether they're on the board yet")
-    sp = add("part", cmd_part, "I've done my part: take me off the card, add who continues it (names), leave a note: tasks part 69 Zentus -m \"animation done\"")
+    sp = add("part", cmd_part, "I've done my part: take me off the card, add who continues it (names), leave a note: tasks part 69 Sam -m \"animation done\"")
     sp.add_argument("n")
     sp.add_argument("names", nargs="*")
     sp.add_argument("-m", "--message")

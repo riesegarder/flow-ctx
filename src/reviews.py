@@ -85,9 +85,9 @@ def msg_url(guild, channel, mid):
 
 
 def collect(p, st, token, n, loop):
-    guild = loop.get("guild") or p.cfg.get("discord_guild", "1551415207039861013")
+    guild = loop.get("guild") or core.discord_guild(p)
     ch, ours, origin, requester = loop["channel"], loop["message"], loop.get("origin"), loop.get("requester")
-    me = p.cfg.get("discord_me", "1172075433878097930")
+    me = core.discord_me(p)
     seen = set(st.d.get("reviewed", []))
     ev = []
     msgs = api(f"/channels/{ch}/messages?after={ours}&limit=100", token) or []

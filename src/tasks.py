@@ -50,13 +50,36 @@ def dfiles_home():
     for d in (Path.cwd(), *Path.cwd().parents):
         if (d / ".dfiles").is_file():
             return Path((d / ".dfiles").read_text(encoding="utf-8-sig").strip())
-    return Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "opb" / "discord-files")
+    return Path(os.environ.get("DFILES_HOME") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "flow-ctx" / "discord-files")
+
+
+def archive_config():
+    cfg = dfiles_home() / "config.json"
+    return json.loads(cfg.read_text(encoding="utf-8-sig")) if cfg.exists() else {}
+
+
+def discord_guild(p):
+    """The Discord server id: "discord_guild" in .tasks.json, else "guild" in the dfiles archive's config.json."""
+    g = p.cfg.get("discord_guild") or archive_config().get("guild")
+    return g or die(f'no Discord server id: set "guild" in {dfiles_home() / "config.json"} (or "discord_guild" in {CONFIG})')
+
+
+def discord_me(p):
+    """Your Discord user id: "discord_me" in .tasks.json, else "me": {"id"} in the dfiles archive's config.json."""
+    m = p.cfg.get("discord_me") or (archive_config().get("me") or {}).get("id")
+    return m or die(f'no Discord user id for you: set "me": {{"id": ...}} in {dfiles_home() / "config.json"} (or "discord_me" in {CONFIG})')
+
+
+def self_command(tool, *args):
+    """argv that runs one of this package's tools (dfiles or tasks), frozen exe or from source."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, tool, *args]
+    return [sys.executable, str(Path(__file__).resolve().parent / "flow_ctx.py"), tool, *args]
 
 
 def bot_token(why=""):
     """The bot token for this project's archive: config.json's "token_env" names the variable."""
-    cfg = dfiles_home() / "config.json"
-    var = (json.loads(cfg.read_text(encoding="utf-8-sig")).get("token_env") if cfg.exists() else None) or "TASKS_DISCORD_BOT_TOKEN"
+    var = archive_config().get("token_env") or "TASKS_DISCORD_BOT_TOKEN"
     return os.environ.get(var) or die(f"set {var} (the bot token){why}")
 
 
