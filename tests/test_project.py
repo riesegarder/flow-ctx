@@ -1,6 +1,8 @@
+import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -29,6 +31,17 @@ class DataRoot(unittest.TestCase):
 
     def test_outside_git_is_the_folder_itself(self):
         self.assertIsNone(project.git_common_root(self.base))
+
+
+class WatcherLaunch(unittest.TestCase):
+    def test_the_watcher_doesnt_inherit_this_commands_onefile_parent(self):
+        import live
+
+        with unittest.mock.patch.dict(os.environ, {"NUITKA_ONEFILE_PARENT": "1234", "NUITKA_ONEFILE_START": "x", "CTX_KEEP": "1"}):
+            env = live.watcher_env()
+        self.assertNotIn("NUITKA_ONEFILE_PARENT", env)
+        self.assertNotIn("NUITKA_ONEFILE_START", env)
+        self.assertEqual(env["CTX_KEEP"], "1")
 
 
 if __name__ == "__main__":

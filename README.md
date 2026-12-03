@@ -70,7 +70,7 @@ In the project's `rokit.toml`:
 
 ```toml
 [tools]
-ctx = "riesegarder/flow-ctx@0.4.0"
+ctx = "riesegarder/flow-ctx@0.4.1"
 ```
 
 ```powershell
