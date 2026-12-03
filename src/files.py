@@ -4,7 +4,7 @@ Each gets a number (f42) and a row in `files`, plus a sidecar <file>.ctx.json be
 conversation). Links go through a handler:
   Discord message / Trello card links  -> not downloaded; `ctx show` resolves them inside the copy
   Google Docs, Sheets, Slides          -> exported (docx/xlsx/pdf + text); private ones are marked "needs access"
-  YouTube, Medal, Streamable, Twitch.. -> downloaded with yt-dlp (bundled)
+  YouTube, Medal, Streamable, Twitch.. -> downloaded with yt-dlp (on PATH)
   a direct file                        -> downloaded
   any other page                       -> its title and text
 Videos are compressed with ffmpeg only when the project turns it on ("files": {"compress": {...}}).
@@ -208,7 +208,7 @@ def download(p, con, progress, discord=None, trello=None, retry=True):
         text = " ".join(x for x in (row["name"], row["url"], title, res.pop("text", None)) if x)
         if title:
             res["title"] = title
-        res["tries"] = row["tries"] + 1
+        res["tries"] = row["tries"] + (0 if res.pop("free_try", False) else 1)
         res["done_at"] = now_iso()
         if res["status"] == "ok":
             res["error"] = None
@@ -327,39 +327,100 @@ def drive(f, row, file_id):
     return res
 
 
+YT_DLP_INSTALL = "winget install yt-dlp.yt-dlp"
+VIDEO_INFO = "%(.{title,description,uploader,filepath})j"
+
+
+YT_DLP_UPDATE_EVERY = 86400
+_yt_dlp_update = threading.Lock()
+
+
 def video(f, row):
-    try:
-        import yt_dlp
-    except ImportError:
-        return {"status": "failed", "kind": "video", "error": "yt-dlp is not in this build"}
-    stem = f.place(row, "video")
-    opts = {"outtmpl": str(stem.with_name(stem.stem + "-%(title).60B.%(ext)s")), "quiet": True, "no_warnings": True,
-            "noprogress": True, "noplaylist": True, "restrictfilenames": True, "logger": _Silent(),
-            "format": "bv*[height<=1080]+ba/b[height<=1080]/b" if f.ffmpeg else "b[height<=1080]/b"}
-    if f.ffmpeg:
-        opts["ffmpeg_location"] = os.path.dirname(f.ffmpeg)
-        opts["merge_output_format"] = "mp4"
-    with yt_dlp.YoutubeDL(opts) as y:
+    """Downloaded with the yt-dlp on PATH (not bundled: it would make ctx slow to start). Sites change and yt-dlp
+    follows, so when a download fails ctx updates yt-dlp (at most once a day per device) and tries once more."""
+    exe = shutil.which("yt-dlp")
+    if not exe:  # doesn't use up the link's tries: it's fetched once yt-dlp is installed
+        return {"status": "failed", "kind": "video", "free_try": True,
+                "error": f"yt-dlp isn't installed ({YT_DLP_INSTALL}); tried again next sync"}
+    res = run_yt_dlp(f, row, exe)
+    if res["status"] == "failed" and not res.get("final"):
+        note = update_yt_dlp(exe)
+        if note and note.startswith("updated"):
+            res = run_yt_dlp(f, row, shutil.which("yt-dlp") or exe)
+        if res["status"] != "ok" and note:
+            res["error"] = f"{res['error'][:250]} ({note})"
+    res.pop("final", None)
+    return res
+
+
+def update_yt_dlp(exe, stamp=None, run=subprocess.run):
+    """Update yt-dlp, at most once a day per device: (what happened) or None if it was tried in the last day.
+    winget's copy with winget, any other with `yt-dlp -U` (which says how, if it can't do it itself)."""
+    stamp = stamp or device_dir() / "yt-dlp-update"
+    with _yt_dlp_update:
         try:
-            info = y.extract_info(row["url"], download=True)
-        except Exception as e:
-            msg = str(e)
-            if any(x in msg.lower() for x in ("private", "sign in", "login", "members-only", "confirm your age")):
-                return {"status": "needs_access", "kind": "video", "error": msg[:300]}
-            return {"status": "failed", "kind": "video", "error": msg[:300]}
-        downloads = info.get("requested_downloads") or [{}]
-        path = Path(downloads[0].get("filepath") or y.prepare_filename(info))
+            if datetime.now(timezone.utc).timestamp() - stamp.stat().st_mtime < YT_DLP_UPDATE_EVERY:
+                return None
+        except OSError:
+            pass
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(now_iso(), encoding="utf-8")
+        winget = shutil.which("winget")
+        if winget and "winget" in str(Path(exe).resolve()).lower():
+            cmd = [winget, "upgrade", "--id", "yt-dlp.yt-dlp", "--exact", "--silent", "--disable-interactivity",
+                   "--accept-source-agreements", "--accept-package-agreements"]
+        else:
+            cmd = [exe, "-U"]
+        try:
+            r = run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
+                    creationflags=0x08000000 if os.name == "nt" else 0)
+        except (OSError, subprocess.SubprocessError) as e:
+            return f"couldn't update yt-dlp: {e}"
+        said = " ".join((r.stdout or "").split() + (r.stderr or "").split()).lower()
+        if r.returncode == 0 and any(x in said for x in ("successfully installed", "updated yt-dlp to")):
+            return "updated yt-dlp, tried again"
+        if r.returncode == 0 or any(x in said for x in ("no available upgrade", "no newer package", "up to date")):
+            return "yt-dlp is up to date"
+        return f"couldn't update yt-dlp ({' '.join(cmd[:2])} exit {r.returncode})"
+
+
+def device_dir():
+    """This device's ctx folder, shared by every project (the same one the exe unpacks into)."""
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "flow-ctx"
+
+
+def run_yt_dlp(f, row, exe):
+    stem = f.place(row, "video")
+    cmd = [exe, "--no-playlist", "--restrict-filenames", "--no-warnings", "--no-progress", "--no-simulate", "--encoding", "utf-8",
+           "-o", str(stem.with_name(stem.stem + "-%(title).60B.%(ext)s")),
+           "-f", "bv*[height<=1080]+ba/b[height<=1080]/b" if f.ffmpeg else "b[height<=1080]/b",
+           "--print", f"after_move:{VIDEO_INFO}"]
+    if f.ffmpeg:
+        cmd += ["--ffmpeg-location", os.path.dirname(f.ffmpeg), "--merge-output-format", "mp4"]
+    try:
+        r = subprocess.run([*cmd, "--", row["url"]], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=3600, creationflags=0x08000000 if os.name == "nt" else 0)  # no console window from the watcher
+    except subprocess.TimeoutExpired:
+        return {"status": "failed", "kind": "video", "error": "yt-dlp took over an hour", "final": True}
+    except OSError as e:
+        return {"status": "failed", "kind": "video", "error": f"couldn't run yt-dlp: {e}", "final": True}
+    info = next((json.loads(x) for x in reversed(r.stdout.splitlines()) if x.startswith("{")), None)
+    if r.returncode != 0 or not info or not info.get("filepath"):
+        msg = (r.stderr or r.stdout or f"yt-dlp exit {r.returncode}").strip().splitlines()
+        msg = next((x for x in reversed(msg) if x.startswith("ERROR")), msg[-1] if msg else "no output")
+        low = msg.lower()
+        if any(x in low for x in ("private", "sign in", "login", "members-only", "confirm your age")):
+            return {"status": "needs_access", "kind": "video", "error": msg[:300]}
+        # gone for good: an update won't bring it back
+        final = any(x in low for x in ("video unavailable", "this video is unavailable", "has been removed", "does not exist",
+                                       "http error 404", "not found"))
+        return {"status": "failed", "kind": "video", "error": msg[:300], "final": final}
+    path = Path(info["filepath"])
     res = finish(f, row, path, "video/" + path.suffix.lstrip("."))
     res.update({"kind": "video", "title_text": info.get("title"), "name": info.get("title") or path.name,
                 "text": " ".join(x for x in (info.get("title"), info.get("description"), info.get("uploader")) if x)})
     return res
-
-
-class _Silent:
-    def debug(self, msg):
-        pass
-
-    warning = info = error = debug
 
 
 class Text(html.parser.HTMLParser):

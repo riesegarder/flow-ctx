@@ -8,6 +8,7 @@ Trello: "flow-ctx:trello-key" / "flow-ctx:trello-token", then TRELLO_API_KEY (or
 """
 import ctypes
 import os
+import re
 import subprocess
 import sys
 from ctypes import wintypes
@@ -129,6 +130,21 @@ def source(dcfg):
     return None, None
 
 
+def token_in(text):
+    """The bot token in a command's output: without the CR, quotes, or lines a password manager prints around it."""
+    import prompt
+
+    found = prompt.DISCORD_TOKEN.findall(text or "")
+    return found[-1] if found else None
+
+
+def describe_output(text):
+    s = (text or "").strip()
+    if re.search(r"%\w+%|\$env:\w+|\$\{?\w+\}?", s):
+        return f"it looks like an unset variable: {s[:60]!r}; is it set where ctx runs?"
+    return f"{len(s)} characters, not three parts with dots"
+
+
 def bot_token(dcfg):
     """The project's bot token, or None."""
     name = dcfg.get("token")
@@ -138,9 +154,11 @@ def bot_token(dcfg):
     cmd = dcfg.get("token_cmd")
     if cmd:
         r = subprocess.run(cmd, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        t = (r.stdout or "").strip()
-        if r.returncode != 0 or not t:
+        if r.returncode != 0 or not (r.stdout or "").strip():
             fail(f"token_cmd `{cmd}` failed (exit {r.returncode}): {(r.stderr or '').strip()[-300:] or 'no output'}")
+        t = token_in(r.stdout)
+        if not t:
+            fail(f"token_cmd `{cmd}` printed something that isn't a bot token ({describe_output(r.stdout)}); nothing cached")
         if name and _ADV:
             store(name, t)
         return t

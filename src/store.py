@@ -90,8 +90,8 @@ def close_all():
             pass
 
 
-def connect(path):
-    con = sqlite3.connect(path, timeout=60, check_same_thread=False)
+def connect(path, timeout=60):
+    con = sqlite3.connect(path, timeout=timeout, check_same_thread=False)
     OPEN.append(con)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")

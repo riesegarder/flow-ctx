@@ -9,7 +9,7 @@ It reads, and never changes anything on Discord or Trello: replies and card upda
 - **Everything, kept fresh.** It copies every channel, thread (archived ones too) and forum post the bot can read, plus every card, checklist, comment and the board's full change history. A background watcher checks for new messages and card changes about every 30 seconds while you use ctx. Every output starts with how fresh the copy is.
 - **Everything on disk.** Attachments and links are downloaded:
   - Google Docs, Sheets and Slides are exported.
-  - YouTube, Medal, Streamable and Twitch videos are downloaded with the bundled yt-dlp.
+  - YouTube, Medal, Streamable and Twitch videos are downloaded with yt-dlp, if it's installed (`winget install yt-dlp.yt-dlp`). When a video download fails, ctx updates yt-dlp (winget's copy with `winget upgrade`, any other with `yt-dlp -U`), at most once a day, and tries again.
   - Any other page is saved as its title and text.
 
   Each file sits next to a `.ctx.json` saying where it came from. Videos can be compressed per project; that's off by default.
@@ -70,14 +70,14 @@ In the project's `rokit.toml`:
 
 ```toml
 [tools]
-ctx = "riesegarder/flow-ctx@0.3.1"
+ctx = "riesegarder/flow-ctx@0.4.0"
 ```
 
 ```powershell
 rokit install
 ```
 
-It's one exe on the Python standard library, with yt-dlp bundled inside, and it talks to the Discord and Trello APIs directly. ffmpeg is optional: it's needed only for video compression and stills (`winget install Gyan.FFmpeg`).
+It's one exe on the Python standard library, and it talks to the Discord and Trello APIs directly. Two tools are optional: yt-dlp for video links (`winget install yt-dlp.yt-dlp`), and ffmpeg for video compression and stills (`winget install Gyan.FFmpeg`).
 
 ## Set up a project
 
@@ -183,6 +183,6 @@ python -m unittest discover -s tests
 python build.py
 ```
 
-The tests run the sync against in-memory Discord and Trello fakes that copy the real paging and rate-limit behaviour, then read the result through the real commands. `build.py` makes `dist/flow-ctx.exe` and the release zip; it needs `pip install pyinstaller yt-dlp`. Pushing a `v*` tag that matches `VERSION` in `src/ctx.py` builds Windows, Linux and macOS and publishes the release.
+The tests run the sync against in-memory Discord and Trello fakes that copy the real paging and rate-limit behaviour, then read the result through the real commands. `build.py` makes `dist/flow-ctx.exe` and the release zip with Nuitka; it needs `pip install nuitka ordered-set zstandard` and a C compiler (Visual Studio Build Tools; Nuitka offers to download one otherwise). The exe unpacks once per version into `%LOCALAPPDATA%\flow-ctx\<version>` and starts from there after, so a command takes well under a second. Pushing a `v*` tag that matches `VERSION` in `src/ctx.py` builds Windows, Linux and macOS and publishes the release.
 
 Versions up to 0.1.x were the older `tasks` and `dfiles` tools; they stay available under the `v0.1.0` tag.

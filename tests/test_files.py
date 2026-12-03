@@ -1,9 +1,11 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -92,6 +94,54 @@ class Downloads(unittest.TestCase):
         hit = self.con.execute("SELECT rowid FROM f_fts WHERE f_fts MATCH 'night'").fetchone()
         self.assertEqual(hit[0], page["n"], "saved page text is searchable")
         self.assertIsNone(files.download(self.p, self.con, out.Quiet(), retry=False), "nothing left to do")
+
+
+class YtDlpUpdate(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.stamp = Path(self.tmp.name) / "yt-dlp-update"
+        self.calls = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_fake(self, out="", code=0):
+        def run(cmd, **kw):
+            self.calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, code, out, "")
+        return run
+
+    def test_once_a_day(self):
+        run = self.run_fake("Updated yt-dlp to stable@2026.12.01")
+        self.assertEqual(files.update_yt_dlp("C:/tools/yt-dlp.exe", self.stamp, run), "updated yt-dlp, tried again")
+        self.assertEqual(self.calls[-1][-1], "-U", "not winget's copy: yt-dlp updates itself")
+        self.assertIsNone(files.update_yt_dlp("C:/tools/yt-dlp.exe", self.stamp, run), "already tried today")
+        self.assertEqual(len(self.calls), 1)
+        os.utime(self.stamp, (0, 0))
+        self.assertEqual(files.update_yt_dlp("C:/tools/yt-dlp.exe", self.stamp, self.run_fake("yt-dlp is up to date")),
+                         "yt-dlp is up to date")
+
+    def test_failure_updates_then_retries(self):
+        tries = []
+        results = [{"status": "failed", "kind": "video", "error": "ERROR: Unable to extract", "final": False},
+                   {"status": "ok", "kind": "video", "path": "x.mp4"}]
+        with mock.patch.object(files.shutil, "which", lambda name: "C:/tools/yt-dlp.exe"),              mock.patch.object(files, "run_yt_dlp", lambda f, row, exe: tries.append(1) or dict(results[len(tries) - 1])),              mock.patch.object(files, "update_yt_dlp", lambda exe: "updated yt-dlp, tried again"):
+            res = files.video(None, {"url": "https://youtu.be/x"})
+        self.assertEqual((res["status"], len(tries)), ("ok", 2))
+        self.assertNotIn("final", res)
+
+    def test_gone_videos_dont_update(self):
+        updated = []
+        with mock.patch.object(files.shutil, "which", lambda name: "C:/tools/yt-dlp.exe"),              mock.patch.object(files, "run_yt_dlp", lambda f, row, exe: {"status": "failed", "kind": "video",
+                                                                          "error": "ERROR: Video unavailable", "final": True}),              mock.patch.object(files, "update_yt_dlp", lambda exe: updated.append(1)):
+            res = files.video(None, {"url": "https://youtu.be/x"})
+        self.assertEqual((res["status"], updated), ("failed", []))
+
+    def test_missing_yt_dlp_keeps_the_tries(self):
+        with mock.patch.object(files.shutil, "which", lambda name: None):
+            res = files.video(None, {"url": "https://youtu.be/x"})
+        self.assertTrue(res["free_try"])
+        self.assertIn("winget install yt-dlp.yt-dlp", res["error"])
 
 
 if __name__ == "__main__":

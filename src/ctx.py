@@ -17,7 +17,7 @@ import sys
 import out
 from out import die, paint
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 
 def cmd_token(a):
     import project as proj
@@ -79,12 +79,29 @@ def check_bot_token(value):
     print(paint(f"Discord accepts it: bot {me.get('username')} ({me.get('id')})", "ok"))
 
 
-def parser():
+class _Ignored:
+    """Takes the arguments of a command that isn't running, and drops them."""
+
+    def __getattr__(self, name):
+        return lambda *a, **k: self
+
+
+def parser(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    # post's help text is its module docstring; importing post pulls in net/ssl/ctypes, so only for `ctx post --help`
+    post_doc = __import__("post").__doc__ if args[:1] == ["post"] and ("-h" in args or "--help" in args) else None
     ap = argparse.ArgumentParser(prog="ctx", description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog="\n\n".join(__doc__.split("\n\n")[1:]))
     ap.add_argument("--version", action="version", version=f"ctx {VERSION}")
     sub = ap.add_subparsers(dest="cmd", metavar="COMMAND")
-    s = sub.add_parser("sync", help="read what's new from Discord and Trello")
+    running = args[0] if args else None
+
+    def add(name, **kw):
+        """Every command is listed, but only the one running gets its arguments: Python checks each argument's
+        help as it is added, and doing that for all of them was a tenth of a second on every run (every hook)."""
+        s = sub.add_parser(name, **kw)
+        return s if name == running else _Ignored()
+    s = add("sync", help="read what's new from Discord and Trello")
     s.add_argument("--full", action="store_true", help="read all history again (catches old edits and deletions; slow)")
     g = s.add_mutually_exclusive_group()
     g.add_argument("--discord", action="store_true", help="only Discord")
@@ -94,7 +111,7 @@ def parser():
     import timeparse
 
     def reading(name, help_, fn):
-        s = sub.add_parser(name, help=help_)
+        s = add(name, help=help_)
         s.set_defaults(fn=lambda a: getattr(__import__("reading"), fn)(a))
         return s
 
@@ -135,16 +152,16 @@ def parser():
     s.add_argument("--limit", type=int, default=200, help="messages to show (default 200)")
     s.add_argument("--all", action="store_true")
     s.add_argument("--ids", action="store_true", help="show message ids")
-    s = sub.add_parser("watch", help="keep the copy live (started on its own by other commands; --stop, --status)")
+    s = add("watch", help="keep the copy live (started on its own by other commands; --stop, --status)")
     s.add_argument("--stop", action="store_true", help="stop this project's watcher")
     s.add_argument("--status", action="store_true", help="is it running")
     s.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
     s.set_defaults(fn=lambda a: __import__("live").cmd_watch(a))
-    s = sub.add_parser("pulse", help="one line on what changed since this agent's last turn (for a Claude Code hook)")
+    s = add("pulse", help="one line on what changed since this agent's last turn (for a Claude Code hook)")
     s.add_argument("--session", help="who is asking (the hook passes it on stdin)")
     s.set_defaults(fn=lambda a: __import__("live").cmd_pulse(a))
-    s = sub.add_parser("post", help="post an agent's status update, clips and screenshots to the project's updates channel",
-                       description=__import__("post").__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s = add("post", help="post an agent's status update, clips and screenshots to the project's updates channel",
+                       description=post_doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     s.add_argument("text", nargs="*", help="the message (Discord markdown)")
     s.add_argument("-f", "--file", action="append", help="attach a file (repeat for more); videos over the upload limit are shrunk")
     s.add_argument("--channel", action="store_true", help="post in the channel itself, not a thread")
@@ -157,13 +174,13 @@ def parser():
     s.add_argument("--status", action="store_true", help="on or off, the channel, hooks, the last hook error")
     s.add_argument("--dry-run", action="store_true", help="print what would be sent")
     s.set_defaults(fn=lambda a: __import__("post").cmd_post(a))
-    s = sub.add_parser("agents", help="the Claude Code skill and research subagent for this repo (--write)")
+    s = add("agents", help="the Claude Code skill and research subagent for this repo (--write)")
     s.add_argument("--write", action="store_true", help="write them into .claude/ in the repo")
     s.add_argument("--force", action="store_true", help="also replace files ctx didn't write")
     s.set_defaults(fn=lambda a: __import__("agents").cmd_agents(a))
-    s = sub.add_parser("setup", help="what this repo and device still need")
+    s = add("setup", help="what this repo and device still need")
     s.set_defaults(fn=lambda a: __import__("setup_check").main())
-    s = sub.add_parser("token", help="the bot token and Trello keys on this device")
+    s = add("token", help="the bot token and Trello keys on this device")
     s.add_argument("action", choices=["status", "set", "clear"], nargs="?", default="status")
     s.add_argument("name", nargs="?")
     s.set_defaults(fn=cmd_token)
@@ -171,7 +188,7 @@ def parser():
 
 
 def main(argv=None):
-    ap = parser()
+    ap = parser(argv)
     a = ap.parse_args(argv)
     if not getattr(a, "fn", None):
         ap.print_help()

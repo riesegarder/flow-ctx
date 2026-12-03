@@ -9,9 +9,8 @@ import index
 import project as proj
 import store
 import timeparse
-from discord_sync import snowflake_at
 from out import die, plural
-from view import View, day, freshness, hm, ms_of, short, stamp
+from view import View, day, freshness, hm, ms_of, short, snowflake_at, stamp
 
 FAR = (1 << 63) - 1
 DISCORD_LINK = re.compile(r"https?://(?:www\.|ptb\.|canary\.)?discord(?:app)?\.com/channels/(\d+|@me)/(\d+)(?:/(\d+))?")
@@ -93,6 +92,7 @@ def channel_ids(v, name):
 def action_summary(v, acts):
     kinds = Counter()
     commenters = []
+    added, removed = [], []  # attachment ids: one added and removed again in the window counts as neither
     for a in acts:
         d = json.loads(a["data"])
         old = d.get("old") or {}
@@ -122,21 +122,31 @@ def action_summary(v, acts):
             kinds["members changed"] += 1
         elif t in ("createCheckItem", "deleteCheckItem", "updateCheckItem", "addChecklistToCard", "removeChecklistFromCard", "updateChecklist"):
             kinds["checklist changed"] += 1
-        elif t == "addAttachmentToCard":
-            kinds["attachment"] += 1
+        elif t in ("addAttachmentToCard", "deleteAttachmentFromCard"):
+            (added if t == "addAttachmentToCard" else removed).append((d.get("attachment") or {}).get("id") or a["id"])
+            kinds["attachment"] += 0  # keeps its place in the summary; counted below
         elif t == "deleteCard":
             kinds["deleted"] += 1
         elif t == "updateCard" and "pos" in old:
             continue
         else:
             kinds["other change"] += 1
+    if added or removed:
+        kept, gone = [x for x in added if x not in removed], [x for x in removed if x not in added]
+        kinds["attachment"] = len(kept)
+        if gone:
+            kinds["attachment removed"] = len(gone)
     parts = []
     for k, c in kinds.items():
+        if not c:
+            continue
         if k == "comment":
             who = ", ".join(sorted(set(commenters)))
             parts.append(f"{plural(c, 'comment')} ({who})")
         elif k in ("tick", "untick", "attachment"):
             parts.append(plural(c, k))
+        elif k == "attachment removed":
+            parts.append(plural(c, "attachment") + " removed")
         else:
             parts.append(k + (f" ×{c}" if c > 1 else ""))
     return ", ".join(parts)

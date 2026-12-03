@@ -111,6 +111,8 @@ def main():
     comp = p and (p.config.get("files") or {}).get("compress")
     if comp:
         s.step(bool(shutil.which("ffmpeg")), "ffmpeg on PATH (video compression is on in this project)", ["$ winget install Gyan.FFmpeg"])
+    s.step(True if shutil.which("yt-dlp") else None, "yt-dlp on PATH (saves YouTube, Medal, Twitch... videos linked in chat; "
+           "ctx updates it when downloads fail)", ["$ winget install yt-dlp.yt-dlp"])
 
     s.head("6. Posting agent updates (optional)")
     if p:

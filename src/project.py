@@ -40,6 +40,9 @@ def find_config(start=None):
 
 def data_root(folder):
     """The main checkout's root, so every worktree of a repo shares one copy. Outside git: the folder itself."""
+    found = git_common_root(Path(folder))
+    if found is not False:
+        return found or folder
     try:
         r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=folder,
                            capture_output=True, text=True, timeout=10)
@@ -49,6 +52,26 @@ def data_root(folder):
     if common and common.name == ".git" and common.parent.is_dir():
         return common.parent
     return folder
+
+
+def git_common_root(folder):
+    """data_root without running git (that costs ~0.2 s, paid by every hook): the main checkout's root, None outside
+    git, or False when the layout is unusual and `git rev-parse` should decide."""
+    try:
+        for d in (folder, *folder.parents):
+            dot = d / ".git"
+            if dot.is_dir():
+                return d
+            if dot.is_file():  # a worktree: "gitdir: <main>/.git/worktrees/<name>", whose commondir points at <main>/.git
+                text = dot.read_text(encoding="utf-8").strip()
+                if not text.startswith("gitdir:"):
+                    return False
+                gitdir = (d / text[len("gitdir:"):].strip()).resolve()
+                common = (gitdir / (gitdir / "commondir").read_text(encoding="utf-8").strip()).resolve()
+                return common.parent if common.name == ".git" and common.parent.is_dir() else False
+    except OSError:
+        return False
+    return None
 
 
 class Project:

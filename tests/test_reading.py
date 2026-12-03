@@ -188,5 +188,22 @@ class Copy(unittest.TestCase):
         self.assertIsNone(live.hook_installed(self.tmp.name))
 
 
+class CardSummary(unittest.TestCase):
+    def summary(self, *acts):
+        import json
+
+        import reading
+
+        rows = [{"id": f"a{i}", "type": t, "data": json.dumps({"attachment": {"id": att}}), "member_id": None}
+                for i, (t, att) in enumerate(acts)]
+        return reading.action_summary(None, rows)
+
+    def test_attachments_added_then_removed_count_as_neither(self):
+        add, rm = "addAttachmentToCard", "deleteAttachmentFromCard"
+        self.assertEqual(self.summary((add, "x1"), (add, "x2"), (add, "x3"), (add, "x4"), (add, "x5"), (rm, "x5")), "4 attachments")
+        self.assertEqual(self.summary((add, "x1"), (rm, "old")), "1 attachment, 1 attachment removed")
+        self.assertEqual(self.summary((add, "x1"), (rm, "x1")), "")
+
+
 if __name__ == "__main__":
     unittest.main()

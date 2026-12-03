@@ -14,6 +14,7 @@ import index
 import net
 import store
 from out import Fail, die, n
+from view import snowflake_at
 
 EPOCH_MS = 1420070400000
 CATEGORY = 4
@@ -28,10 +29,6 @@ RECHECK_DAYS = 7
 WORKERS = 4
 PAGE = 100
 REPLY = 19
-
-
-def snowflake_at(dt):
-    return max(0, int(dt.timestamp() * 1000) - EPOCH_MS) << 22
 
 
 def snowflake_time(i):

@@ -7,6 +7,8 @@ reads only what changed; every 10 minutes it does a normal sync (edits, deletion
 """
 import json
 import os
+import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -222,6 +224,9 @@ def auto_watch(p):
 
 
 def self_command():
+    if "__compiled__" in globals():  # Nuitka: sys.executable is a python.exe that isn't there; argv[0] is the exe that was run
+        exe = sys.argv[0]
+        return [exe if os.path.isabs(exe) else (shutil.which(exe) or os.path.abspath(exe))]
     if getattr(sys, "frozen", False):
         return [sys.executable]
     return [sys.executable, str(Path(__file__).with_name("ctx.py"))]
@@ -381,12 +386,16 @@ def pulse(a):
     p = proj.Project(path)
     if not p.db_path.exists():
         return
-    con = store.connect(p.db_path)
+    # a hook runs before every prompt: never wait on a sync holding the write lock (reads still work under WAL)
+    con = store.connect(p.db_path, timeout=0.2)
     if not os.environ.get("CTX_OFFLINE"):
-        store.set_meta(con, "last_used", now_iso())
-        con.commit()
+        try:
+            store.set_meta(con, "last_used", now_iso())
+            con.commit()
+        except sqlite3.OperationalError:
+            con.rollback()
         if not watcher_on(con) and auto_watch(p):
-            start_watcher(p)
+            start_watcher(p)  # detached; this returns at once
     session = str(hook.get("session_id") or a.session or "default")
     st = reading.state(p)
     pulses = st.get("pulse") or {}

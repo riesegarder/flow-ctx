@@ -21,6 +21,11 @@ def ms_of(i):
     return (int(i) >> 22) + EPOCH_MS
 
 
+def snowflake_at(dt):
+    """The smallest Discord id made at dt (for id ranges by time)."""
+    return max(0, int(dt.timestamp() * 1000) - EPOCH_MS) << 22
+
+
 def local(dt_or_ms):
     if isinstance(dt_or_ms, (int, float)):
         return datetime.fromtimestamp(dt_or_ms / 1000, timezone.utc).astimezone()
