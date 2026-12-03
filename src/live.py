@@ -515,8 +515,11 @@ def pulse(a):
         return
     v = View(p, con)
     parts = []
-    rows = con.execute("""SELECT channel_id, COUNT(*) c, GROUP_CONCAT(DISTINCT author_id) who FROM d_messages
-                          WHERE id>? AND deleted=0 GROUP BY channel_id ORDER BY MAX(id) DESC""", (mine["msg"],)).fetchall()
+    # people only: the bot's own posts are other agents' status updates (a run's lanes), not news for this one
+    rows = con.execute("""SELECT m.channel_id, COUNT(*) c, GROUP_CONCAT(DISTINCT m.author_id) who FROM d_messages m
+                          LEFT JOIN d_users u ON u.id=m.author_id
+                          WHERE m.id>? AND m.deleted=0 AND COALESCE(u.bot, 0)=0
+                          GROUP BY m.channel_id ORDER BY MAX(m.id) DESC""", (mine["msg"],)).fetchall()
     for r in rows[:4]:
         who = ", ".join(sorted({v.name(x) for x in str(r["who"] or "").split(",") if x}))
         parts.append(f"{plural(r['c'], 'new message')} in {v.chan(r['channel_id'])} ({who})")

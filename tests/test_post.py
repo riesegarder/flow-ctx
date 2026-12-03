@@ -103,49 +103,6 @@ class Base(unittest.TestCase):
         return post.Who(session=session, thread=thread, cwd=self.tmp.name, transcript=str(self.tr))
 
 
-class Plans(unittest.TestCase):
-    def items(self, *states):
-        return [{"content": f"step {i + 1}", "status": s} for i, s in enumerate(states)]
-
-    def test_new_plan_is_listed_whole(self):
-        new = post.plan_items("mcp__ccd_turn__update_plan", {"items": self.items("in_progress", "pending")}, None)
-        text = post.describe_plan(None, new)
-        self.assertIn("📋", text)
-        self.assertIn("▶️ **step 1**", text)
-        self.assertIn("▫️ step 2", text)
-
-    def test_advance_says_what_finished_and_what_is_next(self):
-        old = self.items("completed", "in_progress", "pending", "pending")
-        new = post.plan_items("mcp__ccd_turn__update_plan", {"advance": True}, old)
-        self.assertEqual([i["status"] for i in new], ["completed", "completed", "in_progress", "pending"])
-        text = post.describe_plan(old, new)
-        self.assertIn("✅ step 2", text)
-        self.assertIn("▶️ **step 3** (3/4)", text)
-        self.assertIn("next: step 4", text)
-        self.assertNotIn("step 1", text, "only what changed")
-
-    def test_done_and_start_out_of_order(self):
-        old = self.items("in_progress", "pending", "pending", "pending")
-        new = post.plan_items("x__update_plan", {"done": [2], "start": 4}, old)
-        self.assertEqual([i["status"] for i in new], ["pending", "completed", "pending", "in_progress"])
-
-    def test_nothing_changed_posts_nothing(self):
-        old = self.items("in_progress", "pending")
-        self.assertIsNone(post.describe_plan(old, post.plan_items("x__update_plan", {}, old)))
-
-    def test_advance_without_a_known_plan_is_skipped(self):
-        self.assertIsNone(post.plan_items("x__update_plan", {"advance": True}, None))
-
-    def test_last_step_done(self):
-        old = self.items("completed", "in_progress")
-        new = post.plan_items("x__update_plan", {"advance": True}, old)
-        self.assertIn("all 2 steps done", post.describe_plan(old, new))
-
-    def test_todowrite(self):
-        new = post.plan_items("TodoWrite", {"todos": [{"content": "a", "status": "in_progress"}]}, None)
-        self.assertEqual(new, [{"content": "a", "status": "in_progress"}])
-
-
 class Text(unittest.TestCase):
     def test_split_keeps_under_the_limit_at_line_ends(self):
         text = "\n".join("line %03d %s" % (i, "x" * 40) for i in range(100))
@@ -287,51 +244,43 @@ class Sending(Base):
         self.assertEqual(self.poster.limit(), 10 * post.MB)
 
 
-class Hooks(Base):
-    def hook(self, **h):
-        h.setdefault("session_id", "S1")
-        h.setdefault("cwd", self.tmp.name)
-        h.setdefault("transcript_path", str(self.tr))
-        return post.on_hook(self.p, h, self.poster)
+class ByHand(Base):
+    def args(self, *text, **kw):
+        import argparse
 
-    def plan(self, **inp):
-        return self.hook(hook_event_name="PostToolUse", tool_name="mcp__ccd_turn__update_plan", tool_input=inp)
+        base = dict(text=list(text), file=None, channel=False, thread=None, ping=None, session="S1", hook=False, on=None,
+                    off=False, status=False, mute=None, unmute=None, dry_run=False, long=False, as_=None)
+        return argparse.Namespace(**{**base, **kw})
 
-    def test_off_sends_nothing_but_keeps_the_plan(self):
-        self.assertIsNone(self.plan(items=[{"content": "a", "status": "in_progress"}, {"content": "b", "status": "pending"}]))
+    def test_hooks_post_nothing(self):
+        self.state.update("settings", on=True)
+        self.assertIsNone(post.cmd_post(self.args(hook=True)))
         self.assertEqual(self.api.sent, [])
-        self.state.update("settings", on=True)
-        text = self.plan(advance=True)
-        self.assertIn("✅ a", text)
-        self.assertIn("▶️ **b**", text)
 
-    def test_plan_steps_and_stop_are_posted(self):
-        self.state.update("settings", on=True)
-        self.plan(items=[{"content": "a", "status": "in_progress"}])
-        stop = self.hook(hook_event_name="Stop")
-        self.assertIn("Done: knockback lands.", stop)
-        self.assertIn("See the spec.", stop)
-        self.assertNotIn("looking", stop, "only the last answer, not text before tool calls")
-        self.assertEqual(len(self.api.posts(self.api.threads[0]["id"])), 2)
+    def test_a_transcript_is_refused_before_anything_is_sent(self):
+        long = chr(10).join(f"step {i}: did a thing" for i in range(30))
+        with self.assertRaises(out.Fail) as got:
+            post.cmd_post(self.args(long))
+        self.assertIn("status line", str(got.exception))
+        with self.assertRaises(out.Fail):
+            post.cmd_post(self.args("x" * (post.POST_CHARS + 1)))
+        self.assertEqual(self.api.sent, [])
 
-    def test_other_tools_and_idle_notices_are_ignored(self):
-        self.state.update("settings", on=True)
-        self.assertIsNone(self.hook(hook_event_name="PostToolUse", tool_name="Bash", tool_input={}))
-        self.assertIsNone(self.hook(hook_event_name="Notification", message="Claude is waiting for your input"))
-        self.assertIn("permission", self.hook(hook_event_name="Notification", message="Claude needs your permission to use Bash"))
+    def test_a_lane_names_itself_in_a_shared_thread(self):
+        self.poster.send(post.Who(session="S1", thread="p043", cwd=self.tmp.name, transcript=str(self.tr), name="maps"),
+                         "**Maps** landed")
+        got = [b["content"] for b in self.api.posts(self.api.threads[0]["id"])]
+        self.assertEqual(got, ["**maps** · **Maps** landed"])
 
-    def test_device_thread_setting_routes_hooks(self):
-        self.state.update("settings", on=True, thread="patch 0.4")
-        self.plan(items=[{"content": "a", "status": "in_progress"}])
-        self.assertEqual(self.api.threads[0]["name"], "patch 0.4")
+    def test_a_muted_session_is_known_by_id(self):
+        self.state.update("settings", muted={"S1": "2026-12-04T02:00:00+00:00"})
+        self.assertTrue(post.muted(self.state, "S1"))
+        self.assertFalse(post.muted(self.state, "S2"))
+        self.assertFalse(post.muted(self.state, None))
 
     def test_on_until_expires(self):
         self.state.update("settings", on=True, until="2000-01-01T00:00:00+00:00")
         self.assertFalse(self.state.is_on())
-
-    def test_stop_while_a_stop_hook_runs_is_skipped(self):
-        self.state.update("settings", on=True)
-        self.assertIsNone(self.hook(hook_event_name="Stop", stop_hook_active=True))
 
 
 class Transcript(unittest.TestCase):

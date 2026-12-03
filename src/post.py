@@ -1,13 +1,18 @@
-"""`ctx post`: status updates from agents to one Discord channel, each Claude Code session in its own thread.
+"""`ctx post`: short status updates an agent sends by hand, to one Discord channel.
 
 The only part of ctx that writes to Discord. It posts only to the channel set under "post" in flow-ctx.json,
 pings nobody but the people --ping names, and sends nothing from a device until `ctx post --on` there.
+Nothing posts on its own: no hook sends anything (`ctx post --hook` is accepted and does nothing).
 
-  ctx post "text" [-f FILE ...]    into this session's thread (made on first use, named after the session)
+  ctx post "text" [-f FILE ...]    into the run's thread (`--on --thread NAME`), else this session's own thread
   ctx post --channel "text"        into the channel itself, e.g. the summary at the end of a run
-  ctx post --hook                  for Claude Code hooks: plan steps, turn ends, permission waits (JSON on stdin)
   ctx post --on [12h] [--thread NAME] | --off | --status
-                                   --thread with --on: every session on this device posts into that one thread
+  ctx post --mute | --unmute       this session posts nothing (a run's coordinator)
+
+A post is a status line, not a transcript: at most 700 characters and 10 lines unless --long (a run's final
+summary). The format agents use, one post per event (landed, blocked, a clip, done):
+  **<what>** <state> · <evidence: hashes, cases> [· next: <step>]
+e.g. ctx post "**Bloater knockback** landed `07248ac..074cf3f` · Bloater 5/5 · clip below" -f clips/bloater.mp4
 """
 import json
 import mimetypes
@@ -27,7 +32,8 @@ from out import Fail, die, paint
 
 MB = 1024 * 1024
 TEXT_MAX = 2000
-STOP_TEXT_MAX = 3800
+POST_CHARS = 700  # a status line, not a transcript; --long lifts both
+POST_LINES = 10
 FILES_MAX = 10
 VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 NO_PINGS = {"parse": []}
@@ -40,13 +46,7 @@ ARCHIVE_MINUTES = 4320
 VIEW, SEND, ATTACH, THREADS, IN_THREADS = 1 << 10, 1 << 11, 1 << 15, 1 << 35, 1 << 38
 NEEDED = {VIEW: "View Channel", SEND: "Send Messages", ATTACH: "Attach Files", THREADS: "Create Public Threads",
           IN_THREADS: "Send Messages in Threads"}
-PLAN_TOOLS = ("update_plan", "TodoWrite")
-ICON = {"completed": "✅", "in_progress": "▶️", "pending": "▫️"}
-HOOK_CMD = "ctx post --hook"
-HOOKS = {"PostToolUse": [{"matcher": "mcp__ccd_turn__update_plan|TodoWrite", "hooks": [{"type": "command", "command": HOOK_CMD}]}],
-         "Stop": [{"hooks": [{"type": "command", "command": HOOK_CMD}]}],
-         "Notification": [{"hooks": [{"type": "command", "command": HOOK_CMD}]}]}
-
+HOOK_CMD = "ctx post --hook"  # what older settings.json files still run: it posts nothing now
 
 def now():
     return datetime.now(timezone.utc)
@@ -159,58 +159,6 @@ def clip(text, n):
     return text if len(text) <= n else text[: n - 1].rstrip() + "…"
 
 
-# ---------------------------------------------------------------- plans (the task list a session keeps)
-def plan_items(tool, inp, old):
-    """The plan after this tool call, or None if it can't be told."""
-    if tool.endswith("TodoWrite"):
-        return [{"content": str(t.get("content") or t.get("activeForm") or ""), "status": t.get("status") or "pending"}
-                for t in inp.get("todos") or []]
-    if inp.get("items"):
-        return [{"content": str(i.get("content") or ""), "status": i.get("status") or "pending"} for i in inp["items"]]
-    if not old:
-        return None
-    items = [dict(i) for i in old]
-    cur = next((k for k, i in enumerate(items) if i["status"] == "in_progress"), None)
-    if inp.get("advance"):
-        if cur is not None:
-            items[cur]["status"] = "completed"
-        pending = [k for k, i in enumerate(items) if i["status"] == "pending"]
-        later = [k for k in pending if cur is None or k > cur]
-        if later or pending:
-            items[(later or pending)[0]]["status"] = "in_progress"
-    for k in inp.get("done") or []:
-        if isinstance(k, int) and 1 <= k <= len(items):
-            items[k - 1]["status"] = "completed"
-    start = inp.get("start")
-    if isinstance(start, int) and 1 <= start <= len(items):
-        for i in items:
-            if i["status"] == "in_progress":
-                i["status"] = "pending"
-        items[start - 1]["status"] = "in_progress"
-    return items
-
-
-def describe_plan(old, new):
-    """What to post about this change: the whole list when it is new, else what finished and what is next."""
-    if not new:
-        return None
-    if not old or [i["content"] for i in old] != [i["content"] for i in new]:
-        lines = [f"{ICON.get(i['status'], '▫️')} " + (f"**{i['content']}**" if i["status"] == "in_progress" else i["content"]) for i in new]
-        return "📋 **Plan**\n" + "\n".join(lines)
-    if [i["status"] for i in old] == [i["status"] for i in new]:
-        return None
-    lines = [f"✅ {n['content']}" for o, n in zip(old, new) if n["status"] == "completed" and o["status"] != "completed"]
-    cur = next((k for k, i in enumerate(new) if i["status"] == "in_progress"), None)
-    if cur is not None:
-        lines.append(f"▶️ **{new[cur]['content']}** ({cur + 1}/{len(new)})")
-        nxt = next((i for i in new[cur + 1:] if i["status"] == "pending"), None)
-        if nxt:
-            lines.append(f"next: {nxt['content']}")
-    elif all(i["status"] == "completed" for i in new):
-        lines.append(f"all {len(new)} steps done")
-    return "\n".join(lines) or None
-
-
 # ---------------------------------------------------------------- the session behind a post
 def transcript_path(session, given=None):
     if given and Path(given).is_file():
@@ -269,8 +217,9 @@ class Who:
     """Which thread a post goes to: one per Claude Code session, or one named thread that several sessions share.
     In a shared thread each message starts with the session's name, so lanes can be told apart."""
 
-    def __init__(self, session=None, thread=None, cwd=None, transcript=None):
+    def __init__(self, session=None, thread=None, cwd=None, transcript=None, name=None):
         self.session = session
+        self.name = name
         self.named = thread
         self.cwd = cwd or os.getcwd()
         self.transcript = transcript
@@ -287,6 +236,8 @@ class Who:
         """The session's name for messages in a shared thread (read once, then kept)."""
         if not self.named:
             return None
+        if self.name:
+            return clip(self.name, 60)
         key = "label-" + safe_key(self.session or self.cwd)
         got = state.read(key).get("label")
         if not got:
@@ -514,70 +465,18 @@ class Poster:
         return len(msgs)
 
 
-# ---------------------------------------------------------------- hooks
-def on_hook(p, h, poster=None):
-    """Handle one Claude Code hook event. Returns the text posted, or None."""
-    ev = h.get("hook_event_name")
-    session = str(h.get("session_id") or "") or None
-    state = State(p)
-    who = Who(session=session, thread=state.read("settings").get("thread"), cwd=h.get("cwd"), transcript=h.get("transcript_path"))
-    text = None
-    if ev == "PostToolUse":
-        tool = str(h.get("tool_name") or "")
-        if not tool.endswith(PLAN_TOOLS):
-            return None
-        key = "plan-" + safe_key(session or who.cwd)
-        old = state.read(key).get("items")
-        new = plan_items(tool, h.get("tool_input") or {}, old)
-        if new is None:
-            return None
-        state.write(key, {"items": new})
-        text = describe_plan(old, new)
-    elif ev == "Stop":
-        if h.get("stop_hook_active"):
-            return None
-        last = h.get("last_assistant_message")
-        if not last:
-            _, last = read_transcript(transcript_path(session, h.get("transcript_path")), tail=4 * MB)
-        last = discordify(last or "").strip()
-        if len(last) > STOP_TEXT_MAX:
-            last = last[:STOP_TEXT_MAX].rstrip() + "\n… (cut; the rest is in the session)"
-        text = "⏹️ **Stopped.** Its last message:\n" + last if last else "⏹️ **Stopped.**"
-    elif ev == "Notification":
-        msg = str(h.get("message") or "")
-        if h.get("notification_type") == "idle_prompt" or "waiting for your input" in msg.lower():
-            return None
-        text = "⚠️ **Needs you:** " + (msg or "waiting")
-    if not text or not (state.is_on() or (poster and poster.dry)):
-        return None
-    (poster or Poster(p)).send(who, text)
-    return text
-
-
-def run_hook(dry=False):
-    import live
-
-    h = live.read_hook_input()
-    path = proj.find_config(h.get("cwd") or os.getcwd())
-    if not path:
-        return
-    p = proj.Project(path)
-    if not (p.config.get("post") or {}).get("channel"):
-        return
-    try:
-        on_hook(p, h, Poster(p, dry=True) if dry else None)
-    except (Fail, net.ApiError, OSError, ValueError) as e:
-        State(p).update("settings", last_error={"at": now().isoformat(), "event": h.get("hook_event_name"), "error": str(e)[:500]})
+# ---------------------------------------------------------------- who may post
+def muted(state, session):
+    """A session that must not post: `ctx post --mute` in it (a run's coordinator), whatever its folder."""
+    return bool(session) and str(session) in (state.read("settings").get("muted") or {})
 
 
 # ---------------------------------------------------------------- the command
 def cmd_post(a):
-    if a.hook:
-        try:
-            run_hook(a.dry_run)
-        except Exception:  # a hook must never break the agent's turn
-            pass
+    if a.hook:  # hooks are retired: settings.json files that still run this post nothing
         return
+    if a.text and not a.long:
+        check_length(" ".join(a.text))
     p = proj.load()
     state = State(p)
     if a.on is not None or a.off:
@@ -596,16 +495,43 @@ def cmd_post(a):
         return
     if a.status:
         return status(p, state)
+    if a.mute is not None or a.unmute is not None:
+        who_ = (a.mute if a.mute is not None else a.unmute) or a.session or os.environ.get("CLAUDE_CODE_SESSION_ID")
+        if not who_:
+            die("which session? Run it inside a Claude Code session, or name one: --mute <session id>")
+        m = dict(state.read("settings").get("muted") or {})
+        if a.mute is not None:
+            m[who_] = now().isoformat()
+        else:
+            m.pop(who_, None)
+        state.update("settings", muted=m)
+        print(f"session {who_[:8]} " + ("posts nothing now (`ctx post --unmute` undoes it)" if a.mute is not None
+                                        else "posts again"))
+        return
     text = " ".join(a.text or [])
     if not a.dry_run and not state.is_on():
         print(paint("ctx: posting is off on this device; nothing sent (`ctx post --on` turns it on)", "warn", sys.stderr), file=sys.stderr)
-        sys.exit(3)  # the caller must notice; the hook (--hook) stays quiet
+        sys.exit(3)  # the caller must notice
     session = a.session or os.environ.get("CLAUDE_CODE_SESSION_ID")
-    who = Who(session=session, thread=a.thread or state.read("settings").get("thread"))
+    if not a.dry_run and muted(state, session):
+        print(paint("ctx: this session is muted (`ctx post --unmute`); nothing sent", "warn", sys.stderr), file=sys.stderr)
+        sys.exit(3)
+    who = Who(session=session, thread=a.thread or state.read("settings").get("thread"), name=a.as_)
     ping = ping_ids(p, a.ping) if a.ping else ()
     n = Poster(p, dry=a.dry_run).send(who, text, [Path(f) for f in a.file or []], channel=a.channel, ping=ping)
     if not a.dry_run:
-        print(f"posted {n} message(s) to " + ("the channel" if a.channel else f"thread {state.read(who.key).get('name')}"))
+        until = state.read("settings").get("until")
+        print(f"posted {n} message(s) to " + ("the channel" if a.channel else f"thread {state.read(who.key).get('name')}")
+              + (f" (posting is on until {datetime.fromisoformat(until).astimezone().strftime('%a %H:%M')})" if until
+                 else " (posting is on)"))
+
+
+def check_length(text):
+    lines = len([x for x in text.strip().splitlines() if x.strip()])
+    if len(text) > POST_CHARS or lines > POST_LINES:
+        die(f"that is {len(text)} characters in {lines} lines; a post is a status line, at most {POST_CHARS} characters "
+            f"and {POST_LINES} lines: **<what>** <state> · <evidence> [· next: <step>]. Put details in the report or a "
+            "file (-f), or --long for a run's final summary. Nothing sent.")
 
 
 def ping_ids(p, names):
@@ -640,11 +566,14 @@ def status(p, state):
     print(f"thread: every session posts into \"{s['thread']}\"" if s.get("thread") else "thread: each session its own")
     threads = [state.read(f.stem) for f in state.dir.glob("*.json") if f.stem.startswith(("session-", "thread-"))]
     print(f"threads used from this device: {len([t for t in threads if t.get('thread')])}")
+    muted_ = s.get("muted") or {}
+    if muted_:
+        print("muted sessions: " + ", ".join(f"{k[:8]} (since {datetime.fromisoformat(v).astimezone().strftime('%a %H:%M')})"
+                                             for k, v in muted_.items()))
     hooked = hooks_installed(p.root)
-    print("hooks: " + (", ".join(hooked) if hooked else "none (`ctx setup` shows what to add)"))
-    err = s.get("last_error")
-    if err:
-        print(paint(f"last hook error ({err.get('at')}, {err.get('event')}): {err.get('error')}", "bad"))
+    if hooked:
+        print(f"hooks: {', '.join(hooked)} still run `{HOOK_CMD}`, which posts nothing now: remove them from "
+              ".claude/settings.json when convenient")
 
 
 def hooks_installed(root):

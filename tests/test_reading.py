@@ -185,6 +185,12 @@ class Copy(unittest.TestCase):
         self.assertIn("1 new message in #general (Yang)", line)
         self.assertEqual(self.run_ctx("pulse", "--session", "s1"), "")
         self.assertEqual(self.run_ctx("pulse", "--session", "s2"), "", "each agent session has its own baseline")
+        con = self.con
+        con.execute("INSERT INTO d_users(id, username, display, bot, raw) VALUES (99, 'ctx', 'ctx', 1, '{}')")
+        con.execute("INSERT INTO d_messages(id, channel_id, author_id, ts, content, raw) VALUES (?,?,?,?,?,?)",
+                    (int(sid(0, 10)), 10, 99, NOW.isoformat(), "**maps** landed", '{"content": "x"}'))
+        con.commit()
+        self.assertEqual(self.run_ctx("pulse", "--session", "s1"), "", "the bot's posts (other lanes') are no news")
         self.assertIsNone(live.hook_installed(self.tmp.name))
 
 

@@ -183,8 +183,6 @@ def discord(s, token, dcfg):
 
 
 def posting(s, p, token):
-    import json
-
     import post
 
     pc = p.config.get("post") or {}
@@ -213,9 +211,9 @@ def posting(s, p, token):
     on = post.State(p).is_on()
     s.step(True if on else None, "posting on on this device" if on else "posting is off on this device (on for the night: `ctx post --on 12h`)", [])
     hooked = post.hooks_installed(p.root)
-    s.step(True if set(post.HOOKS) <= set(hooked) else None,
-           "post hooks: plan steps, turn ends, permission waits" + (f" ({', '.join(hooked)})" if hooked else ""),
-           ["add to .claude/settings.json (merge with hooks already there):", "  " + json.dumps({"hooks": post.HOOKS})])
+    if hooked:
+        s.step(None, f"old post hooks ({', '.join(hooked)}): `{post.HOOK_CMD}` posts nothing now, agents post by hand",
+               ["remove the `ctx post --hook` entries from .claude/settings.json"])
     s.step(True if shutil.which("ffmpeg") else None, "ffmpeg (shrinks clips over Discord's upload limit)", ["$ winget install Gyan.FFmpeg"])
 
 

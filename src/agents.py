@@ -43,13 +43,22 @@ When output ends with "not searched: #channel", tell the user: messages there ar
 
 ## Posting status updates
 
-`ctx post` sends updates on your own work to the project's updates channel (set in flow-ctx.json), in a thread per session or in the shared thread the user named with `ctx post --on --thread NAME`.
+`ctx post` sends a short status update on your own work to the project's updates channel (set in flow-ctx.json): into the shared thread the user named with `ctx post --on --thread NAME` (a run's thread), else into a thread for this session. Nothing posts on its own: no hook sends your plan or your replies, so a post happens only when you run `ctx post`.
 
-**By request only.** Post only when the user asked for Discord updates in this conversation, or a plan, brief or handoff they wrote says to. Otherwise never run `ctx post`. Run `ctx post --on` or `--off` only when the user tells you to (in chat, or in a plan or handoff they wrote): switching it on is their call.
+**By request only.** Post only when the user asked for Discord updates in this conversation, or a plan, brief or run file they wrote says to. Otherwise never run `ctx post`. Run `ctx post --on` or `--off` only when the user tells you to (a run file's `discord` block counts: `flow run start` turns it on).
 
-- Hooks already post plan steps (started, finished, next), the end of each turn and permission waits. Post by hand what they can't show: `ctx post "Bloater knockback in, clip below" -f clip.mp4 -f shot.png`. Clips over the upload limit are shrunk, or replaced by a grid of stills.
+**One post per event**, not per step: landed, blocked, a clip, done. A post is one status line, at most 700 characters and 10 lines (ctx refuses longer ones unless `--long`, kept for a run's final summary):
+
+```
+ctx post --as <lane> "**<what>** <state> · <evidence> [· next: <step>]" [-f clip.mp4 -f shot.png]
+ctx post --as cloak-leap "**Cloak leap** landed `07248ac..074cf3f` · Leap 5/5, Cloak 5/5 · clip below" -f clips/cloak-leap.mp4
+ctx post --as maps "**Maps** blocked · DevTest Maps 2/5: spawn outside the ring · next: waiting on the coordinator"
+```
+
+- `--as` names you in a shared thread (your lane, or the feature); without it the session's title is used.
+- Clips over the upload limit are shrunk, or replaced by a grid of stills.
 - `ctx post --channel "..."` posts in the channel itself; `--ping me` mentions the user. Ping only when a plan or brief asks you to, usually once, in the final summary.
-- If it says posting is off (exit code 3), nothing was sent: carry on, and say in your reply that the update wasn't posted. That is the user's choice for this device. Never post secrets, tokens or other people's private messages.
+- If it says posting is off or this session is muted (exit code 3), nothing was sent: carry on, and say in your reply that the update wasn't posted. Never post secrets, tokens or other people's private messages.
 """
 
 AGENT = """---

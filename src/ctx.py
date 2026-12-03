@@ -2,7 +2,7 @@
 It reads, and changes nothing on Discord or Trello; `ctx post` sends agents' status updates to one channel you choose.
 
   ctx sync [--full] [--discord | --trello]   read what's new (--full: all history again, for old edits and deletions)
-  ctx post --on 12h [--thread NAME]          let this device post agent updates for 12 hours (--off, --status)
+  ctx post "text" [-f FILE]                  a short status update by hand (`ctx post --on 12h --thread NAME` first)
   ctx setup                                  what this repo and device still need, step by step, with the commands
   ctx token status                           where the bot token and the Trello keys come from
   ctx token set NAME                         save a secret in Windows Credential Manager (asks for it, hidden)
@@ -17,7 +17,7 @@ import sys
 import out
 from out import die, paint
 
-VERSION = "0.5.2"
+VERSION = "0.6.0"
 
 def cmd_token(a):
     import project as proj
@@ -172,10 +172,15 @@ def parser(argv=None):
     s.add_argument("--thread", help="post in this named thread (made once, shared); with --on: every session on this device posts there")
     s.add_argument("--ping", action="append", help="mention this person (\"me\" = the config's \"me\"); the only pings ctx sends")
     s.add_argument("--session", help="which session's thread (default: this Claude Code session)")
-    s.add_argument("--hook", action="store_true", help="read a Claude Code hook event on stdin and post about it")
+    s.add_argument("--hook", action="store_true", help=argparse.SUPPRESS)  # retired: posts nothing
+    s.add_argument("--as", dest="as_", metavar="NAME", help="the name this post goes under in a shared thread (a run's lane)")
+    s.add_argument("--long", action="store_true", help="longer than a status line (a run's final summary)")
     s.add_argument("--on", nargs="?", const="", metavar="FOR", help="let this device post (optionally for a while: 12h, 90m)")
     s.add_argument("--off", action="store_true", help="stop this device posting")
     s.add_argument("--status", action="store_true", help="on or off, the channel, hooks, the last hook error")
+    s.add_argument("--mute", nargs="?", const="", metavar="SESSION",
+                   help="this session (or the one named) posts nothing, e.g. a run's coordinator")
+    s.add_argument("--unmute", nargs="?", const="", metavar="SESSION", help="it posts again")
     s.add_argument("--dry-run", action="store_true", help="print what would be sent")
     s.set_defaults(fn=lambda a: __import__("post").cmd_post(a))
     s = add("agents", help="the Claude Code skill and research subagent for this repo (--write)")
