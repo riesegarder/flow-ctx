@@ -285,13 +285,16 @@ def in_job():
 
 def start_outside_job(cmd, cwd):
     """Win32_Process.Create: the process belongs to WMI's host, not to us, so no job of ours ends it.
-    It gets the user's environment, not this one, and no window. `ctx watch --background` opens its own log."""
+    It gets the user's environment, not this one. `ctx watch --background` opens its own log.
+    ShowWindow=0 (SW_HIDE) is what keeps it off screen: without it the console gets a visible window, which Windows
+    Terminal (as the default terminal) shows for as long as the watcher runs. Its children share that hidden console."""
     def q(x):
         return "'" + str(x).replace("'", "''") + "'"
 
     line = subprocess.list2cmdline(cmd)
-    script = (f"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments "
-              f"@{{CommandLine={q(line)}; CurrentDirectory={q(cwd)}}}; exit $r.ReturnValue")
+    script = ("$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}; "
+              f"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments "
+              f"@{{CommandLine={q(line)}; CurrentDirectory={q(cwd)}; ProcessStartupInformation=$si}}; exit $r.ReturnValue")
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
                            timeout=60, creationflags=NO_WINDOW)
