@@ -126,13 +126,17 @@ def sync(p, con, progress, mode="normal", discord=True, trello=True, strict=True
             con.execute("UPDATE syncs SET finished=?, ok=?, summary=? WHERE id=?", (now_iso(), 0 if s["errors"] else 1, json.dumps(s), row))
             con.commit()
             progress.done()
-            res["changed"] |= bool(s["new"] or s["edited"] or s["deleted"])
+            res["changed"] |= bool(s["new"] or s["edited"] or s["deleted"] or s.get("lost"))
             change = [f"{n(s['new'])} new messages"] + ([f"{n(s['edited'])} edited"] if s["edited"] else []) + (
                 [f"{n(s['deleted'])} deleted"] if s["deleted"] else [])
             res["lines"].append(f"{paint('discord', 'head')}  {name} · {plural(s['channels'], 'channel')}, {plural(s['threads'], 'thread')} · " + ", ".join(change))
             if s["unreadable"]:
                 res["lines"].append(paint(f"         not readable ({len(s['unreadable'])}): " + ", ".join(s["unreadable"][:8])
                                           + (" ..." if len(s["unreadable"]) > 8 else "") + "  (`ctx setup` says what to grant)", "warn"))
+            if s.get("lost"):
+                res["lines"].append(paint(f"         no longer listed by Discord ({len(s['lost'])}): " + ", ".join(s["lost"][:8])
+                                          + (" ..." if len(s["lost"]) > 8 else "")
+                                          + "  (deleted, or the bot lost access; `ctx setup` checks)", "bad"))
             for e in s["errors"][:5]:
                 res["lines"].append(paint("         error: " + e, "bad"))
             for x in s["notes"]:
@@ -259,6 +263,8 @@ def cmd_watch(a):
     if a.status:
         print(f"watcher {'on' if watcher_on(con) else 'off'} · last beat {store.meta(con, 'watch_beat') or 'none'} · log {p.data / 'watch.log'}")
         return
+    if a.print_new or a.thread:
+        return print_new(p, con, a)
     single = Lock(p.data / "watch.lock")
     if not single.take():
         if not a.background:
@@ -318,6 +324,49 @@ def cmd_watch(a):
         con.commit()
         single.release()
         trim_log(p.data / "watch.log")
+
+
+def print_new(p, con, a):
+    """One line per new message from a person (bots, ctx's own posts too, are skipped), as the watcher copies it:
+    for an agent's Monitor, instead of diffing `ctx show` in a loop. --thread keeps to one thread or channel."""
+    import index
+    from reading import by_name
+    from view import View, hm, ms_of, short
+
+    v = View(p, con)
+    where = None
+    if a.thread:
+        cid = by_name(v, a.thread) or die(f"no channel or thread called {a.thread!r} in the copy")
+        where = {cid} | {i for i, c in v.channels.items() if c["parent_id"] == cid}
+    last = con.execute("SELECT MAX(id) FROM d_messages").fetchone()[0] or 0
+    end = time.monotonic() + a.minutes * 60 if a.minutes else None
+    print(f"ctx: printing new messages{' in #' + v.channels[cid]['name'] if a.thread else ''} as they arrive"
+          + (f" for {a.minutes:g} min" if a.minutes else " (Ctrl+C stops)"), flush=True)
+    note = store.lost_note(con)
+    if note:
+        print(f"ctx: {note}", flush=True)
+    while end is None or time.monotonic() < end:
+        store.set_meta(con, "last_used", now_iso())  # keeps the watcher going
+        con.commit()
+        if not watcher_on(con) and auto_watch(p) and not os.environ.get("CTX_OFFLINE"):
+            try:
+                start_watcher(p)
+            except OSError:
+                pass
+        rows = con.execute("""SELECT m.* FROM d_messages m LEFT JOIN d_users u ON u.id=m.author_id
+                              WHERE m.id>? AND m.deleted=0 AND COALESCE(u.bot, 0)=0 ORDER BY m.id""", (last,)).fetchall()
+        if rows:
+            index.refresh(con, p.config.get("conversation_gap_minutes"))
+            v = View(p, con)
+            for r in rows:
+                last = max(last, r["id"])
+                if where and r["channel_id"] not in where:
+                    continue
+                m = con.execute("SELECT convo, raw FROM d_messages WHERE id=?", (r["id"],)).fetchone()
+                text = short(v.text(json.loads(m["raw"])) or "(no text)", 300).replace("\n", " ")
+                print(f"{hm(ms_of(r['id']))} {out.plain(v.chan(r['channel_id']))} {out.plain(v.name(r['author_id']))}: {text}"
+                      + (f" (c{m['convo']})" if m["convo"] else ""), flush=True)
+        time.sleep(a.every)
 
 
 def trim_log(path, keep=200_000):

@@ -101,7 +101,7 @@ class Sync:
         self.run_id = time.time_ns()
         self.opened = []
         self.stats = {"channels": 0, "threads": 0, "unreadable": [], "new": 0, "edited": 0, "deleted": 0,
-                      "done": 0, "todo": 0, "errors": [], "notes": []}
+                      "done": 0, "todo": 0, "errors": [], "notes": [], "lost": []}
 
     # one sqlite connection per worker thread
     def db(self):
@@ -167,7 +167,13 @@ class Sync:
                 if why and cid not in skip:
                     self.stats["unreadable"].append(f"#{c.get('name')} ({why})")
         if listed:
-            con.execute(f"UPDATE d_channels SET gone=1 WHERE type NOT IN (10,11,12) AND id NOT IN ({','.join('?' * len(listed))})", listed)
+            marks = ','.join('?' * len(listed))
+            at = datetime.now(timezone.utc).isoformat()
+            for r in con.execute(f"SELECT id, name FROM d_channels WHERE gone=0 AND type IN ({','.join(map(str, store.LOST_TYPES))}) "
+                                 f"AND id NOT IN ({marks})", listed).fetchall():
+                store.set_meta(con, f"gone_at:{r['id']}", at)  # readable yesterday, not listed today: say so
+                self.stats["lost"].append(f"#{r['name']}")
+            con.execute(f"UPDATE d_channels SET gone=1 WHERE type NOT IN (10,11,12) AND id NOT IN ({marks})", listed)
 
         joined = {str(m.get("id")) for m in active.get("members", [])}
         threads = list(active.get("threads", []))
@@ -336,6 +342,10 @@ class Sync:
                 with self.lock:
                     self.stats["unreadable"].append(f"#{name} (Discord refused access)")
             elif e.status == 404:
+                if not con.execute("SELECT gone FROM d_channels WHERE id=?", (cid,)).fetchone()[0]:
+                    store.set_meta(con, f"gone_at:{cid}", datetime.now(timezone.utc).isoformat())
+                    with self.lock:
+                        self.stats["lost"].append(f"#{name}")
                 con.execute("UPDATE d_channels SET gone=1 WHERE id=?", (cid,))
             else:
                 with self.lock:

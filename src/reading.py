@@ -88,6 +88,47 @@ def channel_ids(v, name):
     return hit
 
 
+def lost_footer(v):
+    """While channels are gone from Discord's list, say that the answer doesn't cover them."""
+    note = store.lost_note(v.con)
+    if note:
+        v.add()
+        v.add(note)
+
+
+def by_name(v, ref):
+    """A channel or thread named ref (exactly, else the one whose name contains it); None when nothing is."""
+    want = ref.strip().lstrip("#").lower()
+    if not want:
+        return None
+    for test in (lambda name: name == want, lambda name: want in name):
+        hits = [i for i, c in v.channels.items() if c["name"] and test(c["name"].lower()) and c["type"] != 4]
+        if len(hits) == 1:
+            return hits[0]
+        if hits:  # the newest one with messages: a thread name used twice
+            newest = v.con.execute(f"SELECT channel_id FROM d_messages WHERE channel_id IN ({','.join('?' * len(hits))}) "
+                                   "ORDER BY id DESC LIMIT 1", hits).fetchone()
+            if newest and len({v.channels[i]["name"].lower() for i in hits}) == 1:
+                return newest[0]
+            die(f"{ref!r} matches {len(hits)} channels and threads: "
+                + ", ".join(sorted({'#' + v.channels[i]['name'] for i in hits})[:10]) + "; give more of the name")
+    return None
+
+
+def show_named(v, cid, a):
+    """A thread by name: its newest conversation in full (the same on every device, unlike c-numbers)."""
+    if v.channels[cid]["type"] not in index.THREADS:
+        return show_channel(v, cid)
+    convos = [r[0] for r in v.con.execute("SELECT convo FROM d_messages WHERE channel_id=? AND convo IS NOT NULL "
+                                         "GROUP BY convo ORDER BY MAX(id) DESC", (cid,))]
+    if not convos:
+        die(f"#{v.channels[cid]['name']} has no messages in the copy")
+    if len(convos) > 1:
+        v.add(v.dim(f"#{v.channels[cid]['name']}: the newest of {len(convos)} conversations; the others: "
+                    + ", ".join(f"c{n}" for n in convos[1:8])))
+    return show_convo(v, convos[0], a)
+
+
 # ---------------------------------------------------------------- new
 def action_summary(v, acts):
     kinds = Counter()
@@ -209,6 +250,7 @@ def cmd_new(a):
             v.add(line)
     if not rows and not lines:
         v.add("Nothing new.")
+    lost_footer(v)
     v.add()
     v.add(v.dim("`ctx show c17` for a conversation, `ctx show #12` for a card, `ctx changes` for the board changes in detail"))
     v.show()
@@ -282,14 +324,20 @@ def cmd_show(a):
     if re.fullmatch(r"[0-9a-f]{24}", ref):
         c = card_by(con, id=ref)
         return show_card(v, c, a) if c else die(f"no card {ref}")
-    die(f"can't tell what {ref!r} is. `ctx show` takes a Discord link or id, a Trello card link or #12, c17 or f42; "
-        "to look for words, use `ctx find`")
+    hit = by_name(v, ref)
+    if hit:
+        return show_named(v, hit, a)
+    note = store.lost_note(con)
+    die(f"can't tell what {ref!r} is. `ctx show` takes a Discord link or id, a Trello card link or #12, c17, f42, or "
+        "a thread's name; to look for words, use `ctx find`" + (f". {note}" if note else ""))
 
 
 def show_message(v, mid, a):
     row = v.con.execute("SELECT * FROM d_messages WHERE id=?", (mid,)).fetchone()
     if not row:
-        die(f"message {mid} is not in the copy (not synced yet, in a channel the bot can't read, or another server)")
+        note = store.lost_note(v.con)
+        die(f"message {mid} is not in the copy (not synced yet, in a channel the bot can't read, or another server)"
+            + (f". {note}" if note else ""))
     n = row["convo"]
     header, st = v.convo_header(n)
     v.head(header)
@@ -558,6 +606,7 @@ def cmd_find(a):
             found += len(hits)
     if not found:
         v.add("Nothing found. Try fewer or other words, a wider --since, or drop --from / --in.")
+    lost_footer(v)
     v.show()
 
 
@@ -604,6 +653,7 @@ def cmd_from(a):
                 v.add(("- " + line) if not line.startswith("  ") else line)
     if len(v.lines) <= 2:
         v.add("Nothing in this time window.")
+    lost_footer(v)
     v.show()
 
 

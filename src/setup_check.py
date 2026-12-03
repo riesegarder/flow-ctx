@@ -165,7 +165,16 @@ def discord(s, token, dcfg):
     blocked = [(c, m) for c, m in blocked if m]
     s.step(True, f"in server {guild.get('name')} · {len(rows)} channels" + (f", {len(skip)} excluded" if skip else ""))
     cats = {str(c["id"]): c.get("name") for c in channels if c["type"] == CATEGORY}
-    s.step(not blocked, "the bot can read every channel" if not blocked else f"{len(blocked)} channels the bot can't read",
+    p = proj.load()
+    if p.db_path.exists():
+        import store
+
+        lost = store.lost_channels(store.connect(p.db_path), {int(c["id"]) for c in channels})
+        s.step(not lost, "every channel in the copy is still listed" if not lost else
+               f"{len(lost)} channel{'s' if len(lost) != 1 else ''} in the copy that Discord no longer shows the bot",
+               [f"#{x['name']}" for x in lost[:20]] + (["deleted, or the bot's role lost View Channel on them "
+                                                        "(Server Settings > Roles, or the channel's permissions)"] if lost else []))
+    s.step(not blocked, "the bot can read every channel it sees" if not blocked else f"{len(blocked)} channels the bot can't read",
            [f"#{c.get('name')}" + (f" (in {cats[str(c.get('parent_id'))]})" if str(c.get("parent_id")) in cats else "")
             + f": needs {', '.join(m)}" for c, m in blocked[:20]]
            + ([f"... and {len(blocked) - 20} more"] if len(blocked) > 20 else [])

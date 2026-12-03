@@ -599,7 +599,7 @@ def cmd_post(a):
     text = " ".join(a.text or [])
     if not a.dry_run and not state.is_on():
         print(paint("ctx: posting is off on this device; nothing sent (`ctx post --on` turns it on)", "warn", sys.stderr), file=sys.stderr)
-        return
+        sys.exit(3)  # the caller must notice; the hook (--hook) stays quiet
     session = a.session or os.environ.get("CLAUDE_CODE_SESSION_ID")
     who = Who(session=session, thread=a.thread or state.read("settings").get("thread"))
     ping = ping_ids(p, a.ping) if a.ping else ()

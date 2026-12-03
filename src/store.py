@@ -118,3 +118,42 @@ def meta(con, key, default=None):
 
 def set_meta(con, key, value):
     con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, None if value is None else str(value)))
+
+
+LOST_TYPES = (0, 2, 5, 13, 15, 16)  # channels with messages, or with threads that have them
+LOST_DAYS = 30  # a lost channel is named this long after it went (or after its last message, when that's unknown)
+
+
+def lost_channels(con, listed=None):
+    """Channels the copy has that Discord no longer lists: deleted, or the bot lost access (a role reset). With
+    listed (the ids Discord lists now), the ones missing from it; else the ones a sync marked gone. Only recent
+    ones, so a channel deleted long ago isn't named forever. [{"id", "name", "since"}], since an ISO time or None."""
+    from datetime import datetime, timezone
+
+    rows = con.execute(f"SELECT id, name, gone FROM d_channels WHERE type IN ({','.join(map(str, LOST_TYPES))})").fetchall()
+    now = datetime.now(timezone.utc)
+    out = []
+    for r in rows:
+        missing = r["id"] not in listed if listed is not None else bool(r["gone"])
+        if not missing:
+            continue
+        since = meta(con, f"gone_at:{r['id']}") if r["gone"] else None
+        if since:
+            recent = (now - datetime.fromisoformat(since)).days < LOST_DAYS
+        else:
+            last = con.execute("SELECT MAX(id) FROM d_messages WHERE channel_id=? OR channel_id IN "
+                               "(SELECT id FROM d_channels WHERE parent_id=?)", (r["id"], r["id"])).fetchone()[0]
+            recent = bool(last) and (now.timestamp() * 1000 - ((last >> 22) + 1420070400000)) < LOST_DAYS * 86400_000
+        if recent:
+            out.append({"id": r["id"], "name": r["name"], "since": since})
+    return out
+
+
+def lost_note(con):
+    """One line naming the channels a search couldn't cover, or ''."""
+    lost = lost_channels(con)
+    if not lost:
+        return ""
+    names = ", ".join(f"#{x['name']}" + (f" (since {x['since'][:10]})" if x["since"] else "") for x in lost[:8])
+    return (f"not searched: {names}{' ...' if len(lost) > 8 else ''}: Discord no longer lists "
+            f"{'it' if len(lost) == 1 else 'them'} (deleted, or the bot lost access; `ctx setup` checks)")

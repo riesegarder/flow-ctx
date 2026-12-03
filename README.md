@@ -13,9 +13,11 @@ It reads, and never changes anything on Discord or Trello: replies and card upda
   - Any other page is saved as its title and text.
 
   Each file sits next to a `.ctx.json` saying where it came from. Videos can be compressed per project; that's off by default.
-- **Context, not lines.** Messages are grouped into conversations (`c17`). Every reference you have works with `ctx show`: a Discord link, a card link, `#12`, `c17` or `f42`.
+- **Context, not lines.** Messages are grouped into conversations (`c17`). Every reference you have works with `ctx show`: a Discord link, a card link, `#12`, `c17`, `f42`, or a thread's name. Conversation numbers are per device (the same thread can be `c51` on one machine and `c319` on another), so notes meant for another machine name the thread or link the message.
 
 ## Commands
+
+While channels the copy had are no longer listed by Discord (deleted, or the bot lost access), `ctx sync` says so when it happens and `ctx new`, `find`, `from` and `show` end with what they couldn't search.
 
 All reading commands take `--since`, `--until` and `--on`, with values such as `3d`, `12h`, `yesterday`, `monday`, `last monday`, `2026-11-24` or `24 nov`. So Monday to Wednesday last week is `--since "last monday" --until "last wednesday"`.
 
@@ -28,11 +30,11 @@ All reading commands take `--since`, `--until` and `--on`, with values such as `
 | `ctx from <person>` | Everything one person said or changed (the last 7 days by default) |
 | `ctx file f42` | A file's path and source; `--open`, `--folder`, `--frames 6` for stills from a video |
 | `ctx sync` | Sync by hand (rarely needed); `--full` reads all history again |
-| `ctx watch` | The background watcher; it starts on its own (`--status`, `--stop`) |
+| `ctx watch` | The background watcher; it starts on its own (`--status`, `--stop`). `--print-new` prints a line per new message from a person as it arrives (`--thread <name>` for one thread, `--minutes N` to stop): for an agent's Monitor |
 | `ctx pulse` | One line on what changed since an agent's last turn, for a Claude Code hook |
 | `ctx agents --write` | Writes the `ctx` skill and the `ctx-research` subagent into the repo's `.claude/` |
 | `ctx post` | Agents' status updates, clips and screenshots to the updates channel (see below) |
-| `ctx setup` | Checks the repo and device and prints the command for each missing step |
+| `ctx setup` | Checks the repo and device and prints the command for each missing step, including channels in the copy that Discord no longer shows the bot |
 | `ctx token set NAME` | Saves the bot token or Trello keys in Windows Credential Manager |
 
 ## Posting agent updates

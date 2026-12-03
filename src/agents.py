@@ -23,12 +23,14 @@ It reads. The one exception is `ctx post`, for status updates on your own work, 
 |---|---|
 | What happened since last time | `ctx new` (or `--since 1d`, `--on monday`, `--since "last monday" --until "last wednesday"`) |
 | How the plans changed on the board | `ctx changes --since 2d` (description diffs, checklist ticks, moves, comments) |
-| A message, card, conversation or file the user points at | `ctx show <discord link or id>`, `ctx show #12` or a card link, `ctx show c17`, `ctx show f42` |
+| A message, card, conversation or file the user points at | `ctx show <discord link or id>`, `ctx show #12` or a card link, `ctx show c17`, `ctx show f42`, `ctx show "<thread name>"` |
+| New messages in a thread, as they come | `ctx watch --print-new --thread "<thread name>"` (one line each, people only) |
 | Words said somewhere | `ctx find vending machine` (`--from Yang`, `--in general`, `--cards`, `--files`, `--since 2w`, `--newest`) |
 | Everything one person said or did | `ctx from Yang --since 3d` |
 | A file's path and source, stills from a video | `ctx file f42`, `ctx file f42 --frames 6` |
 
-Numbers in the output are stable references: `c17` a conversation, `#12` a card, `f42` a file. Quote them back to the user.
+Numbers in the output are references: `c17` a conversation, `#12` a card, `f42` a file. Quote them back to the user. `c` numbers differ between devices: in notes for another machine, name the thread or link the message.
+When output ends with "not searched: #channel", tell the user: messages there are missing from the answer.
 
 ## How to work with it
 
@@ -47,7 +49,7 @@ Numbers in the output are stable references: `c17` a conversation, `#12` a card,
 
 - Hooks already post plan steps (started, finished, next), the end of each turn and permission waits. Post by hand what they can't show: `ctx post "Bloater knockback in, clip below" -f clip.mp4 -f shot.png`. Clips over the upload limit are shrunk, or replaced by a grid of stills.
 - `ctx post --channel "..."` posts in the channel itself; `--ping me` mentions the user. Ping only when a plan or brief asks you to, usually once, in the final summary.
-- If it says posting is off, carry on: that is the user's choice for this device. Never post secrets, tokens or other people's private messages.
+- If it says posting is off (exit code 3), nothing was sent: carry on, and say in your reply that the update wasn't posted. That is the user's choice for this device. Never post secrets, tokens or other people's private messages.
 """
 
 AGENT = """---
