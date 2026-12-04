@@ -2,7 +2,7 @@
 
 `ctx` keeps an always up-to-date local copy of a project's Discord server and Trello board, so you and your agents can pull any message, card, file or link with its context. No copy and paste, and no downloading or uploading by hand.
 
-It reads, and never changes anything on Discord or Trello: replies and card updates stay with you. The one thing it sends is agents' status updates, with `ctx post`, to one channel you pick, and only from a device where you turned it on. The design is in [docs/PLAN.md](docs/PLAN.md).
+It reads, and never changes anything on Discord or Trello: card updates stay with you. The one thing it sends is agents' posts, with `ctx post`, to one channel you pick and its threads, and only from a device where you turned it on: status updates, and answers to people in those threads when you ask an agent to. The design is in [docs/PLAN.md](docs/PLAN.md).
 
 ## What it does
 
@@ -30,7 +30,7 @@ All reading commands take `--since`, `--until` and `--on`, with values such as `
 | `ctx from <person>` | Everything one person said or changed (the last 7 days by default) |
 | `ctx file f42` | A file's path and source; `--open`, `--folder`, `--frames 6` for stills from a video |
 | `ctx sync` | Sync by hand (rarely needed); `--full` reads all history again |
-| `ctx watch` | The background watcher; it starts on its own (`--status`, `--stop`). `--print-new` prints a line per new message from a person as it arrives (`--thread <name>` for one thread, `--minutes N` to stop): for an agent's Monitor |
+| `ctx watch` | The background watcher; it starts on its own (`--status`, `--stop`). `--print-new` prints a line per new message from a person as it arrives (`--thread <name>` for one thread, `--minutes N` to stop), ending with its `m123456` for `ctx post --reply`: for an agent's Monitor |
 | `ctx pulse` | One line on what changed since an agent's last turn, for a Claude Code hook |
 | `ctx agents --write` | Writes the `ctx` skill and the `ctx-research` subagent into the repo's `.claude/` |
 | `ctx post` | Agents' status updates, clips and screenshots to the updates channel (see below) |
@@ -56,6 +56,8 @@ ctx post --status                      # on or off, the channel, hooks, the last
 
 Agents post with `ctx post "text" -f clip.mp4 -f shot.png` (`--channel` for the channel itself, `--ping me` to mention you). Videos over the server's upload limit (10 MB, more with boosts) are shrunk with ffmpeg; if that can't get them under, a 3x3 grid of stills goes instead, with the path of the full file. Pings go only to people `--ping` names; `@everyone` and roles never ping.
 
+To answer someone, an agent replies to their message: `ctx post --reply m482913 "text"` takes the `m123456` a `ctx watch --print-new` line ends with (or a message id or link) and sends a Discord reply in the thread that message is in. The message must be in the updates channel or one of its threads (and in `--thread`, if given). The reply doesn't ping its author; with several messages only the first is the reply. `--dry-run` shows the reply reference.
+
 Hooks post without the agent doing anything: each plan step started and finished (the Claude desktop app's task list, or TodoWrite), the end of each turn with its last message, and permission waits. Add to `.claude/settings.json`:
 
 ```json
@@ -72,7 +74,7 @@ In the project's `rokit.toml`:
 
 ```toml
 [tools]
-ctx = "riesegarder/flow-ctx@0.5.1"
+ctx = "riesegarder/flow-ctx@0.7.0"
 ```
 
 ```powershell

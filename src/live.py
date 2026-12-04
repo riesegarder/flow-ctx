@@ -388,7 +388,7 @@ def print_new(p, con, a):
     for an agent's Monitor, instead of diffing `ctx show` in a loop. --thread keeps to one thread or channel."""
     import index
     from reading import by_name
-    from view import View, hm, ms_of, short
+    from view import View, handle, hm, ms_of, short
 
     v = View(p, con)
     where = None
@@ -398,7 +398,8 @@ def print_new(p, con, a):
     last = con.execute("SELECT MAX(id) FROM d_messages").fetchone()[0] or 0
     end = time.monotonic() + a.minutes * 60 if a.minutes else None
     print(f"ctx: printing new messages{' in #' + v.channels[cid]['name'] if a.thread else ''} as they arrive"
-          + (f" for {a.minutes:g} min" if a.minutes else " (Ctrl+C stops)"), flush=True)
+          + (f" for {a.minutes:g} min" if a.minutes else " (Ctrl+C stops)")
+          + "; each line ends with its message's m-number, for `ctx post --reply m…`", flush=True)
     note = store.lost_note(con)
     if note:
         print(f"ctx: {note}", flush=True)
@@ -422,7 +423,7 @@ def print_new(p, con, a):
                 m = con.execute("SELECT convo, raw FROM d_messages WHERE id=?", (r["id"],)).fetchone()
                 text = short(v.text(json.loads(m["raw"])) or "(no text)", 300).replace("\n", " ")
                 print(f"{hm(ms_of(r['id']))} {out.plain(v.chan(r['channel_id']))} {out.plain(v.name(r['author_id']))}: {text}"
-                      + (f" (c{m['convo']})" if m["convo"] else ""), flush=True)
+                      + (f" (c{m['convo']} · {handle(r['id'])})" if m["convo"] else f" ({handle(r['id'])})"), flush=True)
         time.sleep(a.every)
 
 

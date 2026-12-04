@@ -15,7 +15,7 @@ description: The project's Discord server and Trello board, as a local copy read
 
 `ctx` keeps a local, always fresh copy of this project's Discord server and Trello board: every message, thread, card, comment, checklist and change, plus every attachment and link saved to disk. Use it instead of asking the user to paste or upload anything.
 
-It reads. The one exception is `ctx post`, for status updates on your own work, and only when the user asked for them (below). Never reply to people, post anywhere else, or change cards; tell the user what to send or change instead.
+It reads. The one exception is `ctx post`, for status updates on your own work and for answering people in a thread, and only when the user asked for it (below). Never post anywhere else or change cards; tell the user what to send or change instead.
 
 ## Commands
 
@@ -24,7 +24,7 @@ It reads. The one exception is `ctx post`, for status updates on your own work, 
 | What happened since last time | `ctx new` (or `--since 1d`, `--on monday`, `--since "last monday" --until "last wednesday"`) |
 | How the plans changed on the board | `ctx changes --since 2d` (description diffs, checklist ticks, moves, comments) |
 | A message, card, conversation or file the user points at | `ctx show <discord link or id>`, `ctx show #12` or a card link, `ctx show c17`, `ctx show f42`, `ctx show "<thread name>"` |
-| New messages in a thread, as they come | `ctx watch --print-new --thread "<thread name>"` (one line each, people only) |
+| New messages in a thread, as they come | `ctx watch --print-new --thread "<thread name>"` (one line each, people only, ending with the message's `m123456` for `ctx post --reply`) |
 | Words said somewhere | `ctx find vending machine` (`--from Yang`, `--in general`, `--cards`, `--files`, `--since 2w`, `--newest`) |
 | Everything one person said or did | `ctx from Yang --since 3d` |
 | A file's path and source, stills from a video | `ctx file f42`, `ctx file f42 --frames 6` |
@@ -58,6 +58,19 @@ ctx post --as maps "**Maps** blocked · DevTest Maps 2/5: spawn outside the ring
 - `--as` names you in a shared thread (your lane, or the feature); without it the session's title is used.
 - Clips over the upload limit are shrunk, or replaced by a grid of stills.
 - `ctx post --channel "..."` posts in the channel itself; `--ping me` mentions the user. Ping only when a plan or brief asks you to, usually once, in the final summary.
+
+### Answering people in a thread
+
+When the user asked you to answer people in a Discord thread (you watch it with `ctx watch --print-new --thread NAME`), answer each message as a Discord reply to it, so the thread stays readable: pass the `m123456` its line ends with (or a message id or link) to `--reply`.
+
+```
+ctx post --reply m482913 --thread "<thread name>" --as <your name> "the bloater waits for its windup; I'll cut it to 0.4s"
+```
+
+- The reply goes into the thread the message is in; with `--thread`, ctx refuses if the message isn't in that thread. It only works for messages in the updates channel and its threads.
+- It doesn't ping the person (use `--ping` only when asked). Several short messages are fine: reply with the first, post the rest without `--reply`.
+- `--dry-run` shows what would be sent, the reply reference included.
+
 - If it says posting is off or this session is muted (exit code 3), nothing was sent: carry on, and say in your reply that the update wasn't posted. Never post secrets, tokens or other people's private messages.
 """
 

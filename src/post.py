@@ -6,6 +6,10 @@ Nothing posts on its own: no hook sends anything (`ctx post --hook` is accepted 
 
   ctx post "text" [-f FILE ...]    into the run's thread (`--on --thread NAME`), else this session's own thread
   ctx post --channel "text"        into the channel itself, e.g. the summary at the end of a run
+  ctx post --reply m123456 "text"  answer someone: a Discord reply to their message, in the thread it is in.
+                                   Takes the m-number a `ctx watch --print-new` line ends with, a message id or link;
+                                   the message must be in the updates channel or one of its threads (and in --thread
+                                   if given). It doesn't ping them; only the first of several messages is the reply.
   ctx post --on [12h] [--thread NAME] | --off | --status
   ctx post --mute | --unmute       this session posts nothing (a run's coordinator)
 
@@ -375,7 +379,8 @@ class Poster:
         if c.get("for") == want and c.get("id"):
             return c
         if self.dry:
-            return {"for": want, "id": want, "name": want, "type": 0, "limit_mb": 10}
+            hit = copy_channel(self.p, want)
+            return {"for": want, "id": hit["id"] if hit else want, "name": hit["name"] if hit else want, "type": 0, "limit_mb": 10}
         g = self.p.discord.get("guild")
         chans = self.api.get(f"/guilds/{g}/channels")
         hit = next((x for x in chans if str(x["id"]) == want), None) or next(
@@ -425,8 +430,28 @@ class Poster:
         return next((str(t["id"]) for t in active + archived
                      if str(t.get("parent_id")) == c["id"] and (t.get("name") or "").lower() == title.lower()), None)
 
-    def message(self, target, content, paths=(), ping=()):
-        body = {"content": content, "allowed_mentions": {"parse": [], "users": list(ping)} if ping else NO_PINGS, "flags": SUPPRESS_EMBEDS}
+    def check_reply(self, reply, channel=False, thread=None):
+        """Stop unless the message replied to is in the updates channel or one of its threads (and in --thread, or the
+        channel itself with --channel): a reply goes where its message is, and ctx writes nowhere else."""
+        c = self.channel()
+        home = c["id"] if str(c["id"]).isdigit() else None  # a dry run without the copy doesn't know the channel's id
+        where = f"thread \"{reply['name']}\"" if reply["parent"] else f"#{reply['name']}"
+        if home and reply["channel"] != home and reply["parent"] != home:
+            die(f"message {reply['id']} is in {where}, outside #{c['name']}: ctx posts only there and in its threads. Nothing sent.")
+        if channel and reply["parent"]:
+            die(f"--channel, but message {reply['id']} is in {where}; leave out --channel to reply there. Nothing sent.")
+        if thread and not channel:
+            known = self.state.read("thread-" + safe_key(thread)).get("thread")
+            if reply["channel"] != known and (reply["name"] or "").lower() != thread.strip().lower():
+                die(f"message {reply['id']} is in {where}, not in thread \"{thread}\"; leave out --thread to reply where it is. Nothing sent.")
+
+    def message(self, target, content, paths=(), ping=(), reply=None):
+        body = {"content": content, "allowed_mentions": {"parse": [], "users": list(ping)} if ping else dict(NO_PINGS), "flags": SUPPRESS_EMBEDS}
+        if reply:
+            body["message_reference"] = {"message_id": reply["id"], "channel_id": target, "fail_if_not_exists": False}
+            if self.p.discord.get("guild"):
+                body["message_reference"]["guild_id"] = str(self.p.discord["guild"])
+            body["allowed_mentions"]["replied_user"] = False  # a reply doesn't ping its author; --ping still does
         try:
             return self.call("POST", f"/channels/{target}/messages", body, paths)
         except net.ApiError as e:
@@ -435,12 +460,18 @@ class Poster:
         self.call("PATCH", f"/channels/{target}", {"archived": False})
         return self.call("POST", f"/channels/{target}/messages", body, paths)
 
-    def send(self, who, text="", paths=(), channel=False, ping=()):
+    def send(self, who, text="", paths=(), channel=False, ping=(), reply=None, thread=None):
         """Post text and files to the session's thread (or the channel). ping: user ids to mention, the only pings
-        ctx ever sends. Returns how many messages were sent."""
+        ctx ever sends. reply: the message to answer (find_reply), whose thread or channel the post goes to (thread: the
+        --thread it must be in); only the first message carries the reply. Returns how many messages were sent."""
+        if reply:
+            self.check_reply(reply, channel, thread)
+            channel = not reply["parent"]
         limit = self.limit()
         ready, notes = prepare(paths, limit, self.state.dir / "tmp")
         text = "\n".join(x for x in [discordify(text).strip(), *(f"⚠️ {n}" for n in notes)] if x)
+        if reply and not channel:  # in the thread it's in, labelled as in any shared thread
+            who = Who(session=who.session, thread=reply["name"], cwd=who.cwd, transcript=who.transcript, name=who.name)
         label = None if channel else who.label(self.state)
         head = " ".join([*(f"<@{u}>" for u in ping), *([f"**{label}** ·"] if label else [])])
         groups = batches(ready, limit)
@@ -452,17 +483,112 @@ class Poster:
         if not msgs or not (text or ready):
             die("nothing to post: give text or --file")
         for attempt in (1, 2):
-            target = self.channel()["id"] if channel else self.thread(who)
+            target = reply["channel"] if reply else self.channel()["id"] if channel else self.thread(who)
             try:
                 for i, (content, files_) in enumerate(msgs):
-                    self.message(target, content, files_, ping if i == 0 else ())
+                    self.message(target, content, files_, ping if i == 0 else (), reply if i == 0 else None)
                 break
             except net.ApiError as e:
-                if channel or attempt == 2 or e.code != UNKNOWN_CHANNEL:
+                if channel or reply or attempt == 2 or e.code != UNKNOWN_CHANNEL:
                     raise
                 self.state.write(who.key, {})  # the thread was deleted: make a new one
         shutil.rmtree(self.state.dir / "tmp", ignore_errors=True)
         return len(msgs)
+
+
+# ---------------------------------------------------------------- the message a reply answers
+THREAD_TYPES = {10, 11, 12}
+FULL_ID = re.compile(r"\d{15,22}")
+HANDLE = re.compile(r"m?(\d{6})")  # view.handle: what `ctx watch --print-new` shows
+
+
+def copy_db(p):
+    """The local copy, opened once per command; None before the first `ctx sync`."""
+    import store
+
+    if getattr(p, "_post_db", None) is None and p.db_path.exists():
+        p._post_db = store.connect(p.db_path)
+    return getattr(p, "_post_db", None)
+
+
+def copy_channel(p, ref):
+    """{"id", "name", "parent"} of a channel or thread in the copy, by id or (for the updates channel) name; None if absent.
+    parent is a thread's channel, None for anything else."""
+    con = copy_db(p)
+    if not con:
+        return None
+    ref = str(ref).lstrip("#")
+    row = con.execute("SELECT id, name, type, parent_id FROM d_channels WHERE id=?", (int(ref),)).fetchone() if ref.isdigit() else \
+        con.execute("SELECT id, name, type, parent_id FROM d_channels WHERE lower(name)=lower(?) AND type NOT IN (10, 11, 12) "
+                    "AND gone=0 ORDER BY id LIMIT 1", (ref,)).fetchone()
+    if not row:
+        return None
+    return {"id": str(row["id"]), "name": row["name"], "parent": str(row["parent_id"]) if row["type"] in THREAD_TYPES else None}
+
+
+def find_reply(p, ref, poster=None, thread=None):
+    """The message `--reply` names: a message link, a message id, or the m123456 that `ctx watch --print-new` shows.
+    Returns {"id", "channel", "name", "parent"}: the message, the channel or thread it is in, that one's name, and
+    for a thread its channel."""
+    from reading import DISCORD_LINK
+
+    ref = str(ref).strip()
+    guild = str(p.discord.get("guild") or "")
+    link = DISCORD_LINK.fullmatch(ref.split("?")[0].rstrip("/"))
+    if link:
+        if not link.group(3):
+            die(f"--reply {ref}: that links a channel, not a message (right-click the message > Copy Message Link)")
+        if guild and link.group(1) != guild:
+            die(f"--reply {ref}: that message is in another server")
+        mid, cid = link.group(3), link.group(2)
+    elif FULL_ID.fullmatch(ref):
+        mid, cid = ref, None
+    elif HANDLE.fullmatch(ref):
+        mid, cid = by_handle(p, ref, poster, thread)
+    else:
+        die(f"--reply takes a message link, a message id, or the m123456 at the end of a `ctx watch --print-new` line (got {ref!r})")
+    if not cid:
+        con = copy_db(p)
+        row = con.execute("SELECT channel_id FROM d_messages WHERE id=?", (int(mid),)).fetchone() if con else None
+        if not row:
+            die(f"--reply {ref}: message {mid} isn't in the copy yet; give its link instead (right-click > Copy Message Link)")
+        cid = str(row["channel_id"])
+    c = copy_channel(p, cid)
+    if not c and poster and not poster.dry:
+        got = poster.api.get(f"/channels/{cid}")
+        c = {"id": str(got["id"]), "name": got.get("name"),
+             "parent": str(got.get("parent_id")) if got.get("type") in THREAD_TYPES else None}
+    if not c:
+        die(f"--reply {ref}: channel {cid} isn't in the copy yet, so a dry run can't tell where the reply goes (`ctx sync`)")
+    return {"id": str(mid), "channel": c["id"], "name": c["name"], "parent": c["parent"]}
+
+
+def by_handle(p, ref, poster, thread):
+    """(message id, channel id) for an m-number: the newest message in the updates channel or its threads whose id ends
+    in those digits (in --thread, if given). Two matches stop it: the full id or link is needed then."""
+    from view import HANDLE_DIGITS
+
+    con = copy_db(p)
+    if not con:
+        die("--reply m… needs the copy (`ctx sync`); or give the message's link")
+    tail = int(HANDLE.fullmatch(ref).group(1))
+    rows = con.execute(f"SELECT m.id, m.channel_id FROM d_messages m WHERE m.deleted=0 AND m.id % {10 ** HANDLE_DIGITS}=? "
+                       "ORDER BY m.id DESC LIMIT 50", (tail,)).fetchall()
+    home = poster.channel()["id"] if poster else None
+    hits = []
+    for r in rows:
+        c = copy_channel(p, r["channel_id"]) or {}
+        if home and home.isdigit() and home not in (c.get("id"), c.get("parent")):
+            continue
+        if thread and (c.get("name") or "").lower() != thread.strip().lower():
+            continue
+        hits.append((str(r["id"]), str(r["channel_id"])))
+    if not hits:
+        die(f"--reply {ref}: no message ending in {tail:0{HANDLE_DIGITS}d} in the copy"
+            + (f" in thread \"{thread}\"" if thread else "") + "; give its link instead")
+    if len(hits) > 1:
+        die(f"--reply {ref}: {len(hits)} messages end in those digits ({', '.join(h[0] for h in hits[:5])}); give the full id or link")
+    return hits[0]
 
 
 # ---------------------------------------------------------------- who may post
@@ -518,10 +644,14 @@ def cmd_post(a):
         sys.exit(3)
     who = Who(session=session, thread=a.thread or state.read("settings").get("thread"), name=a.as_)
     ping = ping_ids(p, a.ping) if a.ping else ()
-    n = Poster(p, dry=a.dry_run).send(who, text, [Path(f) for f in a.file or []], channel=a.channel, ping=ping)
+    poster = Poster(p, dry=a.dry_run)
+    reply = find_reply(p, a.reply, poster, a.thread) if getattr(a, "reply", None) else None
+    n = poster.send(who, text, [Path(f) for f in a.file or []], channel=a.channel, ping=ping, reply=reply, thread=a.thread)
     if not a.dry_run:
         until = state.read("settings").get("until")
-        print(f"posted {n} message(s) to " + ("the channel" if a.channel else f"thread {state.read(who.key).get('name')}")
+        where = (f"a reply to {reply['id']} in " + (f"thread {reply['name']}" if reply["parent"] else f"#{reply['name']}") if reply
+                 else "the channel" if a.channel else f"thread {state.read(who.key).get('name')}")
+        print(f"posted {n} message(s) to " + where
               + (f" (posting is on until {datetime.fromisoformat(until).astimezone().strftime('%a %H:%M')})" if until
                  else " (posting is on)"))
 

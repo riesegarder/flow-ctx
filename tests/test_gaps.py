@@ -22,6 +22,7 @@ import live  # noqa: E402
 import net  # noqa: E402
 import out  # noqa: E402
 import store  # noqa: E402
+import view  # noqa: E402
 from fakes import NOW, FakeDiscord, msg  # noqa: E402
 from test_reading import sid  # noqa: E402
 from test_sync import make_project  # noqa: E402
@@ -139,6 +140,8 @@ class Gaps(unittest.TestCase):
         new = [x for x in lines[1:] if not x.startswith("ctx:")]
         self.assertEqual(len(new), 1, lines)
         self.assertIn("the mother is too strong", new[0])
+        self.assertTrue(new[0].endswith(f" {view.handle(base)})"), "ends with the m-number `ctx post --reply` takes")
+        self.assertLess(len(view.handle(base)), 9)
 
 
 if __name__ == "__main__":

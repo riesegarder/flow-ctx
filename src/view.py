@@ -21,6 +21,14 @@ def ms_of(i):
     return (int(i) >> 22) + EPOCH_MS
 
 
+HANDLE_DIGITS = 6
+
+
+def handle(mid):
+    """A message's short name, m and the last 6 digits of its id: `ctx watch --print-new` shows it, `ctx post --reply` takes it."""
+    return f"m{int(mid) % 10 ** HANDLE_DIGITS:0{HANDLE_DIGITS}d}"
+
+
 def snowflake_at(dt):
     """The smallest Discord id made at dt (for id ranges by time)."""
     return max(0, int(dt.timestamp() * 1000) - EPOCH_MS) << 22

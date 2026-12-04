@@ -17,7 +17,7 @@ import sys
 import out
 from out import die, paint
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 def cmd_token(a):
     import project as proj
@@ -170,6 +170,9 @@ def parser(argv=None):
     s.add_argument("-f", "--file", action="append", help="attach a file (repeat for more); videos over the upload limit are shrunk")
     s.add_argument("--channel", action="store_true", help="post in the channel itself, not a thread")
     s.add_argument("--thread", help="post in this named thread (made once, shared); with --on: every session on this device posts there")
+    s.add_argument("--reply", metavar="MESSAGE",
+                   help="answer this message as a Discord reply, in its thread: a message link, an id, or the m123456 "
+                        "`ctx watch --print-new` shows (doesn't ping its author)")
     s.add_argument("--ping", action="append", help="mention this person (\"me\" = the config's \"me\"); the only pings ctx sends")
     s.add_argument("--session", help="which session's thread (default: this Claude Code session)")
     s.add_argument("--hook", action="store_true", help=argparse.SUPPRESS)  # retired: posts nothing

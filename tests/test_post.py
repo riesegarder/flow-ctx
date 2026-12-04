@@ -97,6 +97,9 @@ class Base(unittest.TestCase):
         self.tr = transcript(self.tmp.name, "Build bloater knockback", "Done: knockback lands.", "See [the spec](src/a.luau).")
 
     def tearDown(self):
+        import store
+
+        store.close_all()
         self.tmp.cleanup()
 
     def who(self, session="S1", thread=None):
@@ -249,7 +252,7 @@ class ByHand(Base):
         import argparse
 
         base = dict(text=list(text), file=None, channel=False, thread=None, ping=None, session="S1", hook=False, on=None,
-                    off=False, status=False, mute=None, unmute=None, dry_run=False, long=False, as_=None)
+                    off=False, status=False, mute=None, unmute=None, dry_run=False, long=False, as_=None, reply=None)
         return argparse.Namespace(**{**base, **kw})
 
     def test_hooks_post_nothing(self):
@@ -281,6 +284,121 @@ class ByHand(Base):
     def test_on_until_expires(self):
         self.state.update("settings", on=True, until="2000-01-01T00:00:00+00:00")
         self.assertFalse(self.state.is_on())
+
+
+YANG = 1446000000000482913  # a message from Yang in the thread "yang chat" under #dev-log
+ELSEWHERE = 1446000000000111111  # one in a thread under #general
+
+
+class Replies(Base):
+    """`ctx post --reply`: answer someone in their thread instead of posting loose messages."""
+
+    def setUp(self):
+        super().setUp()
+        import store
+
+        con = store.connect(self.p.db_path)
+        con.executemany("INSERT INTO d_channels(id, parent_id, type, name) VALUES (?,?,?,?)",
+                        [(50, None, 0, "dev-log"), (51, None, 0, "general"), (60, 50, 11, "yang chat"), (61, 50, 11, "other"),
+                         (70, 51, 11, "off topic")])
+        con.executemany("INSERT INTO d_messages(id, channel_id, author_id, ts, content) VALUES (?,?,?,?,?)",
+                        [(YANG, 60, 1, "2026-12-04T10:00:00+00:00", "why is the bloater so slow"),
+                         (ELSEWHERE, 70, 1, "2026-12-04T10:00:00+00:00", "lunch?"),
+                         (1446000000000777001, 50, 1, "2026-12-04T09:00:00+00:00", "in the channel itself")])
+        con.commit()
+
+    def reply(self, ref, thread=None):
+        return post.find_reply(self.p, ref, self.poster, thread)
+
+    def test_handle_from_print_new_answers_in_its_thread(self):
+        self.assertEqual(post.find_reply.__module__, "post")
+        from view import handle
+
+        self.assertEqual(handle(YANG), "m482913")
+        self.poster.send(post.Who(session="S1", cwd=self.tmp.name, transcript=str(self.tr), name="Riese-bot"),
+                         "it waits for the windup", reply=self.reply("m482913"))
+        self.assertEqual(self.api.threads, [], "no thread is made: the reply goes where the message is")
+        (body,) = self.api.posts("60")
+        self.assertEqual(body["content"], "**Riese-bot** · it waits for the windup")
+        self.assertEqual(body["message_reference"],
+                         {"message_id": str(YANG), "channel_id": "60", "fail_if_not_exists": False, "guild_id": GUILD})
+        self.assertEqual(body["allowed_mentions"], {"parse": [], "replied_user": False})
+
+    def test_id_and_link_work_too(self):
+        self.assertEqual(self.reply(str(YANG))["channel"], "60")
+        got = self.reply(f"https://discord.com/channels/{GUILD}/60/{YANG}")
+        self.assertEqual((got["id"], got["channel"], got["name"], got["parent"]), (str(YANG), "60", "yang chat", CHAN))
+        with self.assertRaises(out.Fail):
+            self.reply(f"https://discord.com/channels/999/60/{YANG}")
+        with self.assertRaises(out.Fail):
+            self.reply("yesterday's message")
+
+    def test_only_the_first_message_is_the_reply(self):
+        shot = Path(self.tmp.name) / "shot.png"
+        shot.write_bytes(b"png")
+        self.poster.send(self.who(), "x\n" + "y" * 2500, [shot], reply=self.reply("m482913"))
+        first, *rest = self.api.posts("60")
+        self.assertIn("message_reference", first)
+        self.assertTrue(rest and all("message_reference" not in b for b in rest))
+        self.assertEqual(rest[-1]["attachments"], [{"id": 0, "filename": "shot.png"}])
+
+    def test_ping_still_pings_but_the_reply_alone_doesnt(self):
+        self.poster.send(self.who(), "done", ping=["77"], reply=self.reply("m482913"))
+        self.assertEqual(self.api.posts("60")[0]["allowed_mentions"], {"parse": [], "users": ["77"], "replied_user": False})
+
+    def test_outside_the_updates_channel_is_refused(self):
+        with self.assertRaises(out.Fail) as got:
+            self.poster.send(self.who(), "hi", reply=self.reply(str(ELSEWHERE)))
+        self.assertIn("outside #dev-log", str(got.exception))
+        with self.assertRaises(out.Fail):
+            self.reply("m111111")  # an m-number only looks in #dev-log and its threads
+        self.assertEqual(self.api.sent, [])
+
+    def test_thread_must_hold_the_message(self):
+        with self.assertRaises(out.Fail) as got:
+            self.poster.send(self.who(), "hi", reply=self.reply(str(YANG)), thread="other")
+        self.assertIn('not in thread "other"', str(got.exception))
+        with self.assertRaises(out.Fail):
+            self.reply("m482913", thread="other")
+        self.poster.send(self.who(), "hi", reply=self.reply("m482913", thread="Yang Chat"), thread="Yang Chat")
+        self.assertEqual(len(self.api.posts("60")), 1)
+
+    def test_channel_reply_goes_in_the_channel(self):
+        with self.assertRaises(out.Fail):
+            self.poster.send(self.who(), "hi", channel=True, reply=self.reply(str(YANG)))
+        self.poster.send(self.who(), "noted", reply=self.reply("m777001"))
+        (body,) = self.api.posts(CHAN)
+        self.assertEqual(body["content"], "noted", "no lane label in the channel")
+        self.assertEqual(body["message_reference"]["channel_id"], CHAN)
+
+    def test_two_messages_with_the_same_digits_need_the_full_id(self):
+        import store
+
+        con = store.connect(self.p.db_path)
+        con.execute("INSERT INTO d_messages(id, channel_id, author_id, ts) VALUES (?, 61, 1, '2026-12-04T11:00:00+00:00')",
+                    (YANG + 10 ** 6,))
+        con.commit()
+        with self.assertRaises(out.Fail) as got:
+            self.reply("m482913")
+        self.assertIn("full id", str(got.exception))
+        self.assertEqual(self.reply("m482913", thread="yang chat")["id"], str(YANG))
+
+
+class ReplyByHand(Replies):
+    def test_dry_run_shows_the_reference(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), mock.patch.object(post.proj, "load", return_value=self.p):
+            post.cmd_post(ByHand.args(self, "on it", dry_run=True, reply="m482913", thread="yang chat", as_="Riese-bot"))
+        shown = buf.getvalue()
+        self.assertIn("POST /channels/60/messages", shown)
+        self.assertIn(f'"message_reference": {{"message_id": "{YANG}", "channel_id": "60"', shown)
+        self.assertIn('"replied_user": false', shown)
+        self.assertIn("**Riese-bot** · on it", shown)
+        self.assertEqual(self.api.sent, [])
 
 
 class Transcript(unittest.TestCase):
