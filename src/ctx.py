@@ -173,6 +173,9 @@ def parser(argv=None):
     s.add_argument("--reply", metavar="MESSAGE",
                    help="answer this message as a Discord reply, in its thread: a message link, an id, or the m123456 "
                         "`ctx watch --print-new` shows (doesn't ping its author)")
+    s.add_argument("--react", metavar="MESSAGE",
+                   help="react to this message with the emoji given as the text (👍 ✅, or <:name:id>): a link, an id, "
+                        "or the m123456 `ctx watch --print-new` shows")
     s.add_argument("--ping", action="append", help="mention this person (\"me\" = the config's \"me\"); the only pings ctx sends")
     s.add_argument("--session", help="which session's thread (default: this Claude Code session)")
     s.add_argument("--hook", action="store_true", help=argparse.SUPPRESS)  # retired: posts nothing

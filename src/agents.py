@@ -15,7 +15,7 @@ description: The project's Discord server and Trello board, as a local copy read
 
 `ctx` keeps a local, always fresh copy of this project's Discord server and Trello board: every message, thread, card, comment, checklist and change, plus every attachment and link saved to disk. Use it instead of asking the user to paste or upload anything.
 
-It reads. The one exception is `ctx post`, for status updates on your own work and for answering people in a thread, and only when the user asked for it (below). Never post anywhere else or change cards; tell the user what to send or change instead.
+It reads. The one exception is `ctx post`, for status updates on your own work and for answering people in a thread (replies and reactions), and only when the user asked for it (below). Never post anywhere else or change cards; tell the user what to send or change instead.
 
 ## Commands
 
@@ -69,6 +69,7 @@ ctx post --reply m482913 --thread "<thread name>" --as <your name> "the bloater 
 
 - The reply goes into the thread the message is in; with `--thread`, ctx refuses if the message isn't in that thread. It only works for messages in the updates channel and its threads.
 - It doesn't ping the person (use `--ping` only when asked). Several short messages are fine: reply with the first, post the rest without `--reply`.
+- To acknowledge a message without words (seen, on it, done), react instead: `ctx post --react m482913 👀`, then `ctx post --react m482913 ✅` when it's done. Several emoji may follow, and a server emoji goes as `<:name:id>`. The same message rules apply.
 - `--dry-run` shows what would be sent, the reply reference included.
 
 - If it says posting is off or this session is muted (exit code 3), nothing was sent: carry on, and say in your reply that the update wasn't posted. Never post secrets, tokens or other people's private messages.

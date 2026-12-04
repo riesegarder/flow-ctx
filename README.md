@@ -45,7 +45,7 @@ Leave sessions running overnight and follow them on Discord. Off on every device
 "post": {"channel": "dev-log"}
 ```
 
-in `flow-ctx.json`, then give the bot View Channel, Send Messages, Attach Files, Create Public Threads and Send Messages in Threads in that channel (`ctx setup` checks it).
+in `flow-ctx.json`, then give the bot View Channel, Send Messages, Attach Files, Create Public Threads, Send Messages in Threads and Add Reactions in that channel (`ctx setup` checks it).
 
 ```powershell
 ctx post --on 12h                      # each Claude Code session gets its own thread, named after it
@@ -57,6 +57,8 @@ ctx post --status                      # on or off, the channel, hooks, the last
 Agents post with `ctx post "text" -f clip.mp4 -f shot.png` (`--channel` for the channel itself, `--ping me` to mention you). Videos over the server's upload limit (10 MB, more with boosts) are shrunk with ffmpeg; if that can't get them under, a 3x3 grid of stills goes instead, with the path of the full file. Pings go only to people `--ping` names; `@everyone` and roles never ping.
 
 To answer someone, an agent replies to their message: `ctx post --reply m482913 "text"` takes the `m123456` a `ctx watch --print-new` line ends with (or a message id or link) and sends a Discord reply in the thread that message is in. The message must be in the updates channel or one of its threads (and in `--thread`, if given). The reply doesn't ping its author; with several messages only the first is the reply. `--dry-run` shows the reply reference.
+
+`ctx post --react m482913 👍 ✅` adds reactions to a message instead (the same m-number, id or link, and the same channel rule; a server emoji goes as `<:name:id>`).
 
 Hooks post without the agent doing anything: each plan step started and finished (the Claude desktop app's task list, or TodoWrite), the end of each turn with its last message, and permission waits. Add to `.claude/settings.json`:
 

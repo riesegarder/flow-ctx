@@ -10,6 +10,7 @@ Nothing posts on its own: no hook sends anything (`ctx post --hook` is accepted 
                                    Takes the m-number a `ctx watch --print-new` line ends with, a message id or link;
                                    the message must be in the updates channel or one of its threads (and in --thread
                                    if given). It doesn't ping them; only the first of several messages is the reply.
+  ctx post --react m123456 👍 [✅]  react to a message: the same m-number, id or link, the same channel rule
   ctx post --on [12h] [--thread NAME] | --off | --status
   ctx post --mute | --unmute       this session posts nothing (a run's coordinator)
 
@@ -25,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.parse
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -47,9 +49,12 @@ FORUMS = {15, 16}
 THREAD_ARCHIVED = 50083
 UNKNOWN_CHANNEL = 10003
 ARCHIVE_MINUTES = 4320
-VIEW, SEND, ATTACH, THREADS, IN_THREADS = 1 << 10, 1 << 11, 1 << 15, 1 << 35, 1 << 38
+VIEW, SEND, ATTACH, THREADS, IN_THREADS, REACT = 1 << 10, 1 << 11, 1 << 15, 1 << 35, 1 << 38, 1 << 6
 NEEDED = {VIEW: "View Channel", SEND: "Send Messages", ATTACH: "Attach Files", THREADS: "Create Public Threads",
-          IN_THREADS: "Send Messages in Threads"}
+          IN_THREADS: "Send Messages in Threads", REACT: "Add Reactions"}
+UNKNOWN_EMOJI = 10014
+MISSING_PERMISSIONS = 50013
+CUSTOM_EMOJI = re.compile(r"<a?:(\w+):(\d+)>|(\w+):(\d+)")
 HOOK_CMD = "ctx post --hook"  # what older settings.json files still run: it posts nothing now
 
 def now():
@@ -365,7 +370,7 @@ class Poster:
 
     def call(self, method, path, body=None, paths=()):
         if self.dry:
-            print(f"{method} {path}" + (f"\n  {json.dumps(body, ensure_ascii=False)}" if body else "")
+            print(f"{method} {urllib.parse.unquote(path)}" + (f"\n  {json.dumps(body, ensure_ascii=False)}" if body else "")
                   + "".join(f"\n  file: {f} ({f.stat().st_size / MB:.1f} MB)" for f in paths))
             return {"id": "dry-" + uuid.uuid4().hex[:6]}
         if paths:
@@ -429,6 +434,28 @@ class Poster:
         archived = self.api.get(f"/channels/{c['id']}/threads/archived/public", limit=50).get("threads") or []
         return next((str(t["id"]) for t in active + archived
                      if str(t.get("parent_id")) == c["id"] and (t.get("name") or "").lower() == title.lower()), None)
+
+    def react(self, reply, emojis, thread=None):
+        """Add the bot's reactions to the message find_reply found (in the updates channel or its threads, and in
+        --thread if given). Returns how many were added."""
+        self.check_reply(reply, thread=thread)
+        for e in emojis:
+            path = f"/channels/{reply['channel']}/messages/{reply['id']}/reactions/{emoji_path(e)}/@me"
+            try:
+                try:
+                    self.call("PUT", path, b"")  # an empty body, so it goes with Content-Length: 0
+                except net.ApiError as err:
+                    if err.code != THREAD_ARCHIVED:
+                        raise
+                    self.call("PATCH", f"/channels/{reply['channel']}", {"archived": False})
+                    self.call("PUT", path, b"")
+            except net.ApiError as err:
+                if err.code == UNKNOWN_EMOJI:
+                    die(f"Discord doesn't know the emoji {e!r}: give the emoji itself (👍) or a server emoji as <:name:id>")
+                if err.code == MISSING_PERMISSIONS:
+                    die("the bot may not react there: give it Add Reactions in the updates channel (`ctx setup` checks it)")
+                raise
+        return len(emojis)
 
     def check_reply(self, reply, channel=False, thread=None):
         """Stop unless the message replied to is in the updates channel or one of its threads (and in --thread, or the
@@ -500,6 +527,17 @@ class Poster:
 THREAD_TYPES = {10, 11, 12}
 FULL_ID = re.compile(r"\d{15,22}")
 HANDLE = re.compile(r"m?(\d{6})")  # view.handle: what `ctx watch --print-new` shows
+
+
+def emoji_path(e):
+    """An emoji as the reactions route takes it, URL-encoded: the emoji itself, or name:id for a server emoji."""
+    e = e.strip()
+    m = CUSTOM_EMOJI.fullmatch(e)
+    if m:
+        e = f"{m.group(1) or m.group(3)}:{m.group(2) or m.group(4)}"
+    elif not e or (re.search(r"[A-Za-z0-9]", e) and not re.fullmatch("[0-9#*]️?⃣", e)):  # 1️⃣ is an emoji
+        die(f"--react takes emoji themselves (👍 ✅) or server emoji as <:name:id>, not {e!r} (no :shortcodes:)")
+    return urllib.parse.quote(e, safe=":")
 
 
 def copy_db(p):
@@ -642,6 +680,8 @@ def cmd_post(a):
     if not a.dry_run and muted(state, session):
         print(paint("ctx: this session is muted (`ctx post --unmute`); nothing sent", "warn", sys.stderr), file=sys.stderr)
         sys.exit(3)
+    if getattr(a, "react", None):
+        return react(p, a)
     who = Who(session=session, thread=a.thread or state.read("settings").get("thread"), name=a.as_)
     ping = ping_ids(p, a.ping) if a.ping else ()
     poster = Poster(p, dry=a.dry_run)
@@ -654,6 +694,26 @@ def cmd_post(a):
         print(f"posted {n} message(s) to " + where
               + (f" (posting is on until {datetime.fromisoformat(until).astimezone().strftime('%a %H:%M')})" if until
                  else " (posting is on)"))
+
+
+def react(p, a):
+    """`ctx post --react MESSAGE 👍 ✅`: the text is the emoji; nothing is posted."""
+    clash = [f for f, on in (("-f", a.file), ("--reply", getattr(a, "reply", None)), ("--channel", a.channel),
+                             ("--ping", a.ping), ("--long", a.long), ("--as", a.as_)) if on]
+    if clash:
+        die(f"--react only adds reactions; {', '.join(clash)} belong to a post. Nothing sent.")
+    emojis = [x for w in a.text or [] for x in w.split()]
+    if not emojis:
+        die("--react MESSAGE needs the emoji too: ctx post --react m123456 👍")
+    for e in emojis:
+        emoji_path(e)  # every one checked before any is sent
+    poster = Poster(p, dry=a.dry_run)
+    reply = find_reply(p, a.react, poster, a.thread)
+    n = poster.react(reply, emojis, a.thread)
+    if not a.dry_run:
+        print(f"reacted {' '.join(emojis)} to message {reply['id']} in "
+              + (f"thread {reply['name']}" if reply["parent"] else f"#{reply['name']}"))
+    return n
 
 
 def check_length(text):

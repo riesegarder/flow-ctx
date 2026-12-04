@@ -40,7 +40,7 @@ class FakeApi:
             status, code = self.once.pop(path)
             return status, {}, json.dumps({"message": "no", "code": code}).encode()
         body = None
-        if data is not None:
+        if data:
             if headers["Content-Type"].startswith("multipart/"):
                 body = {"multipart": data}
                 start = data.index(b"\r\n\r\n") + 4
@@ -68,6 +68,8 @@ class FakeApi:
             return 201, t
         if method == "POST" and parts[2:] == ["messages"]:
             return 200, {"id": self.new_id(), "channel_id": parts[1]}
+        if method == "PUT" and len(parts) == 7 and parts[4] == "reactions" and parts[6] == "@me":
+            return 204, None
         if method == "PATCH" and len(parts) == 2:
             return 200, {"id": parts[1]}
         return 404, {"message": f"no route {method} {path}", "code": 0}
@@ -252,7 +254,7 @@ class ByHand(Base):
         import argparse
 
         base = dict(text=list(text), file=None, channel=False, thread=None, ping=None, session="S1", hook=False, on=None,
-                    off=False, status=False, mute=None, unmute=None, dry_run=False, long=False, as_=None, reply=None)
+                    off=False, status=False, mute=None, unmute=None, dry_run=False, long=False, as_=None, reply=None, react=None)
         return argparse.Namespace(**{**base, **kw})
 
     def test_hooks_post_nothing(self):
@@ -290,8 +292,8 @@ YANG = 1446000000000482913  # a message from Yang in the thread "yang chat" unde
 ELSEWHERE = 1446000000000111111  # one in a thread under #general
 
 
-class Replies(Base):
-    """`ctx post --reply`: answer someone in their thread instead of posting loose messages."""
+class InTheCopy(Base):
+    """#dev-log with the thread "yang chat" in the copy, and #general with one of its own."""
 
     def setUp(self):
         super().setUp()
@@ -309,6 +311,10 @@ class Replies(Base):
 
     def reply(self, ref, thread=None):
         return post.find_reply(self.p, ref, self.poster, thread)
+
+
+class Replies(InTheCopy):
+    """`ctx post --reply`: answer someone in their thread instead of posting loose messages."""
 
     def test_handle_from_print_new_answers_in_its_thread(self):
         self.assertEqual(post.find_reply.__module__, "post")
@@ -384,7 +390,7 @@ class Replies(Base):
         self.assertEqual(self.reply("m482913", thread="yang chat")["id"], str(YANG))
 
 
-class ReplyByHand(Replies):
+class ReplyByHand(InTheCopy):
     def test_dry_run_shows_the_reference(self):
         import contextlib
         import io
@@ -398,6 +404,57 @@ class ReplyByHand(Replies):
         self.assertIn(f'"message_reference": {{"message_id": "{YANG}", "channel_id": "60"', shown)
         self.assertIn('"replied_user": false', shown)
         self.assertIn("**Riese-bot** · on it", shown)
+        self.assertEqual(self.api.sent, [])
+
+
+class Reactions(InTheCopy):
+    """`ctx post --react`: the same message refs as --reply, and the same channel rule."""
+
+    def run_react(self, ref, *emoji, **kw):
+        from unittest import mock
+
+        self.state.update("settings", on=True)
+        with mock.patch.object(post.proj, "load", return_value=self.p), mock.patch.object(post, "Poster", lambda p, dry=False: self.poster):
+            return post.cmd_post(ByHand.args(self, *emoji, react=ref, **kw))
+
+    def puts(self):
+        return [path for m, path, _ in self.api.sent if m == "PUT"]
+
+    def test_reacts_with_each_emoji(self):
+        import contextlib
+        import io
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_react("m482913", "👍", "✅ <:pog:123456789>"), 3)
+        base = f"/channels/60/messages/{YANG}/reactions/"
+        self.assertEqual(self.puts(), [base + "%F0%9F%91%8D/@me", base + "%E2%9C%85/@me", base + "pog:123456789/@me"])
+        self.assertEqual(self.api.posts(), [], "a reaction posts nothing")
+
+    def test_same_rules_as_replies(self):
+        with self.assertRaises(out.Fail):
+            self.run_react(str(ELSEWHERE), "👍")
+        with self.assertRaises(out.Fail):
+            self.run_react("m482913", "👍", thread="other")
+        with self.assertRaises(out.Fail):
+            self.run_react("m482913", ":thumbsup:")
+        with self.assertRaises(out.Fail):
+            self.run_react("m482913")
+        with self.assertRaises(out.Fail):
+            self.run_react("m482913", "👍", reply="m482913")
+        self.assertEqual(self.api.sent, [])
+
+    def test_keycap_digits_are_emoji(self):
+        self.assertEqual(post.emoji_path("1\ufe0f\u20e3"), "1%EF%B8%8F%E2%83%A3")
+
+    def test_dry_run_shows_the_route(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), mock.patch.object(post.proj, "load", return_value=self.p):
+            post.cmd_post(ByHand.args(self, "👀", dry_run=True, react="m482913"))
+        self.assertIn(f"PUT /channels/60/messages/{YANG}/reactions/👀/@me", buf.getvalue())
         self.assertEqual(self.api.sent, [])
 
 
