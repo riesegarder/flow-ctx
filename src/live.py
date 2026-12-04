@@ -4,6 +4,7 @@ and `ctx pulse` for agents.
 The watcher (`ctx watch`) is started by the first ctx command in a repo and stops after a few idle hours. Every ~30 s it
 asks Discord which channels have new messages (two calls) and Trello whether the board has new actions (one call), and
 reads only what changed; every 10 minutes it does a normal sync (edits, deletions, archived threads) and downloads files.
+Beside the polling it keeps a Discord gateway connection (gateway.py), so new messages land within a second.
 """
 import json
 import os
@@ -316,7 +317,9 @@ def cmd_watch(a):
         print("asked the watcher to stop; it stops within a minute" if watcher_on(con) else "no watcher is running")
         return
     if a.status:
-        print(f"watcher {'on' if watcher_on(con) else 'off'} · last beat {store.meta(con, 'watch_beat') or 'none'} · log {p.data / 'watch.log'}")
+        on = watcher_on(con)
+        gw = store.meta(con, "gateway") if on else None
+        print(f"watcher {'on' if on else 'off'}" + (f" · gateway {gw}" if gw else "") + f" · last beat {store.meta(con, 'watch_beat') or 'none'} · log {p.data / 'watch.log'}")
         return
     if a.print_new or a.thread:
         return print_new(p, con, a)
@@ -335,6 +338,7 @@ def cmd_watch(a):
     idle = float(cfg.get("idle_hours", IDLE_HOURS))
     say = (lambda m: print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {m}", flush=True))
     say(f"watching {p.root} every {every}s; stops after {idle:g} idle hours (pid {os.getpid()})")
+    gateway_stop = start_gateway(p, cfg, say)
     sync_lock = Lock(p.data / "sync.lock")
     last_normal = 0.0
     backoff = 0
@@ -342,6 +346,7 @@ def cmd_watch(a):
     try:
         while True:
             if store.meta(con, "watch_stop"):
+                gateway_stop.set()
                 say("stopped (ctx watch --stop)")
                 break
             used = age(store.meta(con, "last_used"))
@@ -377,10 +382,28 @@ def cmd_watch(a):
     except KeyboardInterrupt:
         say("stopped")
     finally:
+        gateway_stop.set()
         store.set_meta(con, "watch_beat", None)
         con.commit()
         single.release()
         trim_log(p.data / "watch.log")
+
+
+def start_gateway(p, cfg, say):
+    """The Discord gateway beside the polling, so new messages land within a second ("watch": {"gateway": false} turns
+    it off). Returns the event that stops it."""
+    import threading
+
+    stop = threading.Event()
+    if cfg.get("gateway", True) is False or not p.discord.get("guild") or os.environ.get("CTX_OFFLINE"):
+        return stop
+    dc, _ = clients(p, True, False, strict=False)
+    if not dc:
+        return stop
+    import gateway
+
+    gateway.start(p, dc.token, say, stop)
+    return stop
 
 
 def print_new(p, con, a):

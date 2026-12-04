@@ -6,7 +6,7 @@ It reads, and never changes anything on Discord or Trello: card updates stay wit
 
 ## What it does
 
-- **Everything, kept fresh.** It copies every channel, thread (archived ones too) and forum post the bot can read, plus every card, checklist, comment and the board's full change history. A background watcher checks for new messages and card changes about every 30 seconds while you use ctx. Every output starts with how fresh the copy is.
+- **Everything, kept fresh.** It copies every channel, thread (archived ones too) and forum post the bot can read, plus every card, checklist, comment and the board's full change history. A background watcher keeps it current while you use ctx: new Discord messages arrive over the gateway within a second or two, and every 30 seconds it also checks for anything the gateway missed and for card changes. Every output starts with how fresh the copy is.
 - **Everything on disk.** Attachments and links are downloaded:
   - Google Docs, Sheets and Slides are exported.
   - YouTube, Medal, Streamable and Twitch videos are downloaded with yt-dlp, if it's installed (`winget install yt-dlp.yt-dlp`). When a video download fails, ctx updates yt-dlp (winget's copy with `winget upgrade`, any other with `yt-dlp -U`), at most once a day, and tries again.
@@ -158,9 +158,11 @@ Everything except `discord` and `trello` is optional.
   "me": null,
   "conversation_gap_minutes": 30,
   "files": {"download": true, "compress": null},
-  "watch": {"every_seconds": 30, "idle_hours": 2, "auto": true}
+  "watch": {"every_seconds": 30, "idle_hours": 2, "auto": true, "gateway": true}
 }
 ```
+
+`watch.gateway: false` turns off the live connection to Discord; the watcher then only polls every 30 seconds.
 
 `files.compress` applies to videos only:
 - `{"max_mb": 50}` aims for a file size.

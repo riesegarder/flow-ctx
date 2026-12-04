@@ -24,7 +24,7 @@ It reads. The one exception is `ctx post`, for status updates on your own work a
 | What happened since last time | `ctx new` (or `--since 1d`, `--on monday`, `--since "last monday" --until "last wednesday"`) |
 | How the plans changed on the board | `ctx changes --since 2d` (description diffs, checklist ticks, moves, comments) |
 | A message, card, conversation or file the user points at | `ctx show <discord link or id>`, `ctx show #12` or a card link, `ctx show c17`, `ctx show f42`, `ctx show "<thread name>"` |
-| New messages in a thread, as they come | `ctx watch --print-new --thread "<thread name>"` (one line each, people only, ending with the message's `m123456` for `ctx post --reply`) |
+| New messages in a thread, as they come | `ctx watch --print-new --thread "<thread name>"` (one line each, people only, within a second or two, ending with the message's `m123456` for `ctx post --reply`) |
 | Words said somewhere | `ctx find vending machine` (`--from Yang`, `--in general`, `--cards`, `--files`, `--since 2w`, `--newest`) |
 | Everything one person said or did | `ctx from Yang --since 3d` |
 | A file's path and source, stills from a video | `ctx file f42`, `ctx file f42 --frames 6` |

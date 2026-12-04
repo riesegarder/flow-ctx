@@ -382,7 +382,8 @@ class Sync:
                 con.execute("""UPDATE d_channels SET newest_id=MAX(COALESCE(newest_id, 0), ?),
                                oldest_id=COALESCE(oldest_id, ?) WHERE id=?""", (after, min(ids), cid))
             if len(page) < PAGE:
-                gone = con.execute("UPDATE d_messages SET deleted=1 WHERE channel_id=? AND id>? AND deleted=0 AND seen IS NOT ?",
+                # not seen by this run: deleted. One the gateway wrote while it ran (seen after it began) is spared.
+                gone = con.execute("UPDATE d_messages SET deleted=1 WHERE channel_id=? AND id>? AND deleted=0 AND COALESCE(seen, 0) < ?",
                                    (cid, start, self.run_id)).rowcount
                 self.count("deleted", gone)
                 con.commit()
@@ -390,40 +391,46 @@ class Sync:
             con.commit()
 
     def write(self, con, cid, page):
-        ids = [int(m["id"]) for m in page]
-        have = dict(con.execute(f"SELECT id, COALESCE(edited_ts, '') FROM d_messages WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall())
-        new = edited = 0
-        for m in page:
-            mid = int(m["id"])
-            if mid not in have:
-                new += 1
-            elif (m.get("edited_timestamp") or "") != have[mid]:
-                edited += 1
-            a = m.get("author") or {}
-            if a.get("id"):
-                con.execute(
-                    """INSERT INTO d_users(id, username, display, bot, raw) VALUES (?,?,?,?,?)
-                       ON CONFLICT(id) DO UPDATE SET username=excluded.username, display=excluded.display""",
-                    (int(a["id"]), a.get("username"), a.get("global_name"), 1 if a.get("bot") else 0, json.dumps(a)))
-            ref = m.get("message_reference") or {}
-            reply = num(ref.get("message_id")) if m.get("type") == REPLY else None
-            con.execute(
-                """INSERT INTO d_messages(id, channel_id, author_id, ts, edited_ts, type, content, reply_to,
-                     reply_channel, deleted, seen, raw) VALUES (?,?,?,?,?,?,?,?,?,0,?,?)
-                   ON CONFLICT(id) DO UPDATE SET channel_id=excluded.channel_id, author_id=excluded.author_id, ts=excluded.ts,
-                     edited_ts=excluded.edited_ts, type=excluded.type, content=excluded.content, reply_to=excluded.reply_to,
-                     reply_channel=excluded.reply_channel, deleted=0, seen=excluded.seen, raw=excluded.raw,
-                     files_done=CASE WHEN d_messages.raw IS excluded.raw THEN d_messages.files_done END""",
-                (mid, cid, num(a.get("id")), m.get("timestamp") or snowflake_time(mid).isoformat(), m.get("edited_timestamp"),
-                 m.get("type"), m.get("content") or "", reply, num(ref.get("channel_id")) if reply else None, self.run_id, json.dumps(m)))
-            index.index_message(con, mid, m)
-            for at in m.get("attachments") or []:
-                con.execute("INSERT OR REPLACE INTO d_attachments VALUES (?,?,?,?,?,?,?,?)",
-                            (int(at["id"]), mid, at.get("filename"), at.get("url"), at.get("size"), at.get("content_type"),
-                             at.get("width"), at.get("height")))
+        new, edited = write_messages(con, cid, page, self.run_id)
         self.count("new", new)
         self.count("edited", edited)
 
+
+def write_messages(con, cid, page, seen):
+    """Store messages from one channel (from a page of the API, or the gateway). seen: when (time_ns), so a sync can
+    tell what it read itself. Returns (new, edited)."""
+    ids = [int(m["id"]) for m in page]
+    have = dict(con.execute(f"SELECT id, COALESCE(edited_ts, '') FROM d_messages WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall())
+    new = edited = 0
+    for m in page:
+        mid = int(m["id"])
+        if mid not in have:
+            new += 1
+        elif (m.get("edited_timestamp") or "") != have[mid]:
+            edited += 1
+        a = m.get("author") or {}
+        if a.get("id"):
+            con.execute(
+                """INSERT INTO d_users(id, username, display, bot, raw) VALUES (?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET username=excluded.username, display=excluded.display""",
+                (int(a["id"]), a.get("username"), a.get("global_name"), 1 if a.get("bot") else 0, json.dumps(a)))
+        ref = m.get("message_reference") or {}
+        reply = num(ref.get("message_id")) if m.get("type") == REPLY else None
+        con.execute(
+            """INSERT INTO d_messages(id, channel_id, author_id, ts, edited_ts, type, content, reply_to,
+                 reply_channel, deleted, seen, raw) VALUES (?,?,?,?,?,?,?,?,?,0,?,?)
+               ON CONFLICT(id) DO UPDATE SET channel_id=excluded.channel_id, author_id=excluded.author_id, ts=excluded.ts,
+                 edited_ts=excluded.edited_ts, type=excluded.type, content=excluded.content, reply_to=excluded.reply_to,
+                 reply_channel=excluded.reply_channel, deleted=0, seen=excluded.seen, raw=excluded.raw,
+                 files_done=CASE WHEN d_messages.raw IS excluded.raw THEN d_messages.files_done END""",
+            (mid, cid, num(a.get("id")), m.get("timestamp") or snowflake_time(mid).isoformat(), m.get("edited_timestamp"),
+             m.get("type"), m.get("content") or "", reply, num(ref.get("channel_id")) if reply else None, seen, json.dumps(m)))
+        index.index_message(con, mid, m)
+        for at in m.get("attachments") or []:
+            con.execute("INSERT OR REPLACE INTO d_attachments VALUES (?,?,?,?,?,?,?,?)",
+                        (int(at["id"]), mid, at.get("filename"), at.get("url"), at.get("size"), at.get("content_type"),
+                         at.get("width"), at.get("height")))
+    return new, edited
 
 def run(project, con, api, progress, full=False, now=None, workers=WORKERS, quick=False):
     s = Sync(project, con, api, progress, full=full, now=now, workers=workers, quick=quick)

@@ -159,7 +159,7 @@ def parser(argv=None):
     s.add_argument("--print-new", action="store_true", help="print a line per new message from a person as it arrives")
     s.add_argument("--thread", help="with --print-new: only this thread or channel (its name)")
     s.add_argument("--minutes", type=float, help="with --print-new: stop after this long (default: never)")
-    s.add_argument("--every", type=float, default=5, help=argparse.SUPPRESS)
+    s.add_argument("--every", type=float, default=1, help=argparse.SUPPRESS)
     s.set_defaults(fn=lambda a: __import__("live").cmd_watch(a))
     s = add("pulse", help="one line on what changed since this agent's last turn (for a Claude Code hook)")
     s.add_argument("--session", help="who is asking (the hook passes it on stdin)")

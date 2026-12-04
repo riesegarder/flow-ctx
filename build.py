@@ -20,7 +20,7 @@ numeric = ".".join((re.findall(r"\d+", version) + ["0"] * 4)[:4])  # Windows fil
 
 # commands import their modules when run, so name them for Nuitka
 MODULES = ("discord_sync", "trello_sync", "setup_check", "project", "secret", "store", "net", "index", "live", "reading", "view",
-           "timeparse", "files", "agents", "prompt", "post")
+           "timeparse", "files", "agents", "prompt", "post", "gateway")
 exe = DIST / ("flow-ctx.exe" if sys.platform == "win32" else "flow-ctx")
 subprocess.run([sys.executable, "-m", "nuitka", "--onefile", "--assume-yes-for-downloads", "--remove-output",
                 f"--output-dir={DIST}", f"--output-filename={exe.name}",
