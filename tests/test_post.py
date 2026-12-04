@@ -28,6 +28,7 @@ class FakeApi:
         self.once = {}  # path -> (status, code): answer this once
         self.tier = tier
         self.n = 1000
+        self.reactions = {}  # message id -> [{"emoji": {...}, "count": n, "me": bool}], as Discord sends them
 
     def new_id(self):
         self.n += 1
@@ -68,8 +69,25 @@ class FakeApi:
             return 201, t
         if method == "POST" and parts[2:] == ["messages"]:
             return 200, {"id": self.new_id(), "channel_id": parts[1]}
-        if method == "PUT" and len(parts) == 7 and parts[4] == "reactions" and parts[6] == "@me":
+        if method in ("PUT", "DELETE") and len(parts) == 7 and parts[4] == "reactions" and parts[6] == "@me":
+            e = urllib.parse.unquote(parts[5])
+            emoji = {"id": e.split(":")[1], "name": e.split(":")[0]} if ":" in e else {"id": None, "name": e}
+            rs = self.reactions.setdefault(parts[3], [])
+            r = next((r for r in rs if r["emoji"] == emoji), None)
+            if method == "PUT" and not (r and r["me"]):
+                if not r:
+                    r = {"emoji": emoji, "count": 0, "me": False}
+                    rs.append(r)
+                r["count"] += 1
+                r["me"] = True
+            if method == "DELETE" and r and r["me"]:
+                r["count"] -= 1
+                r["me"] = False
+                if not r["count"]:
+                    rs.remove(r)
             return 204, None
+        if method == "GET" and len(parts) == 4 and parts[2] == "messages":
+            return 200, {"id": parts[3], "channel_id": parts[1], "reactions": self.reactions.get(parts[3], [])}
         if method == "PATCH" and len(parts) == 2:
             return 200, {"id": parts[1]}
         return 404, {"message": f"no route {method} {path}", "code": 0}
@@ -254,7 +272,8 @@ class ByHand(Base):
         import argparse
 
         base = dict(text=list(text), file=None, channel=False, thread=None, ping=None, session="S1", hook=False, on=None,
-                    off=False, status=False, mute=None, unmute=None, dry_run=False, long=False, as_=None, reply=None, react=None)
+                    off=False, status=False, mute=None, unmute=None, dry_run=False, long=False, as_=None, reply=None, react=None,
+                    unreact=None)
         return argparse.Namespace(**{**base, **kw})
 
     def test_hooks_post_nothing(self):
@@ -456,6 +475,126 @@ class Reactions(InTheCopy):
             post.cmd_post(ByHand.args(self, "👀", dry_run=True, react="m482913"))
         self.assertIn(f"PUT /channels/60/messages/{YANG}/reactions/👀/@me", buf.getvalue())
         self.assertEqual(self.api.sent, [])
+
+
+class StatusReactions(InTheCopy):
+    """`ctx post --status` / `--unreact`: one status reaction per message, swapped as the request moves."""
+
+    def setUp(self):
+        import contextlib
+        import io
+
+        super().setUp()
+        self.state.update("settings", on=True)
+        mine = lambda e, n=1: {"emoji": {"id": None, "name": e}, "count": n, "me": True}  # noqa: E731
+        self.api.reactions[str(YANG)] = [mine("👍"), mine("🔨", 2), {"emoji": {"id": None, "name": "👀"}, "count": 1, "me": False}]
+        self.out = io.StringIO()
+        quiet = contextlib.redirect_stdout(self.out)
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+
+    def cmd(self, *emoji, **kw):
+        from unittest import mock
+
+        with mock.patch.object(post.proj, "load", return_value=self.p), \
+                mock.patch.object(post, "Poster", lambda p, dry=False: self.poster):
+            return post.cmd_post(ByHand.args(self, *emoji, **kw))
+
+    def on_message(self, me=None):
+        return {r["emoji"]["name"]: r["count"] for r in self.api.reactions.get(str(YANG), []) if me is None or r["me"] == me}
+
+    def test_status_leaves_only_the_new_one_from_the_bot(self):
+        self.cmd("✅", status="m482913")
+        self.assertEqual(self.on_message(me=True), {"✅": 1}, "👍 and 🔨 came off, ✅ went on")
+        self.assertEqual(self.on_message(me=False), {"🔨": 1, "👀": 1}, "other people's reactions stay")
+        base = f"/channels/60/messages/{YANG}/reactions/"
+        self.assertEqual([(m, urllib.parse.unquote(p)) for m, p, _ in self.api.sent],
+                         [("DELETE", base + "👍/@me"), ("DELETE", base + "🔨/@me"), ("PUT", base + "✅/@me")])
+        self.assertIn("took off 👍 🔨", self.out.getvalue())
+        self.assertEqual(self.api.posts(), [], "a status posts nothing")
+
+    def test_status_moves_through_the_steps(self):
+        self.api.reactions.clear()
+        for step in ("👍", "🔨", "✅"):
+            self.cmd(step, status="m482913")
+            self.assertEqual(self.on_message(me=True), {step: 1})
+
+    def test_status_already_there_is_left_alone(self):
+        self.api.reactions[str(YANG)] = [{"emoji": {"id": None, "name": "✅"}, "count": 1, "me": True}]
+        self.cmd("✅", status="m482913")
+        self.assertEqual(self.api.sent, [])
+        self.assertEqual(self.on_message(me=True), {"✅": 1})
+
+    def test_server_emoji_and_variation_selector_count_as_the_same(self):
+        self.assertTrue(post.same_emoji(post.emoji_path("<:pog:123>"), post.reaction_path({"id": "123", "name": "pogger"})))
+        self.assertTrue(post.same_emoji(post.emoji_path("❤️"), post.reaction_path({"id": None, "name": "❤"})))
+        self.assertFalse(post.same_emoji(post.emoji_path("👍"), post.emoji_path("✅")))
+        self.api.reactions[str(YANG)] = [{"emoji": {"id": "123", "name": "pog"}, "count": 1, "me": True}]
+        self.cmd("✅", status="m482913")
+        self.assertEqual(urllib.parse.unquote(self.api.sent[0][1]), f"/channels/60/messages/{YANG}/reactions/pog:123/@me")
+
+    def test_unreact_all_takes_only_the_bots_own(self):
+        self.assertEqual(self.cmd(unreact="m482913"), 2)
+        self.assertEqual(self.on_message(), {"🔨": 1, "👀": 1})
+
+    def test_unreact_some(self):
+        self.cmd("👍", unreact="m482913")
+        self.assertEqual(self.on_message(me=True), {"🔨": 2})
+        self.assertEqual([m for m, _, _ in self.api.sent], ["DELETE"])
+
+    def test_unreact_nothing_there(self):
+        self.api.reactions.clear()
+        self.assertEqual(self.cmd(unreact="m482913"), 0)
+        self.assertIn("no reactions", self.out.getvalue())
+
+    def test_same_rules_as_react(self):
+        for kw in (dict(status="m482913"), dict(emoji=("✅", "👍"), status="m482913"), dict(emoji=(":tada:",), status="m482913"),
+                   dict(emoji=("✅",), status=str(ELSEWHERE)), dict(emoji=("✅",), status="m482913", thread="other"),
+                   dict(emoji=("✅",), status="m482913", react="m482913"), dict(emoji=("✅",), status="m482913", reply="m482913"),
+                   dict(unreact=str(ELSEWHERE))):
+            with self.subTest(kw), self.assertRaises(out.Fail):
+                self.cmd(*kw.pop("emoji", ()), **kw)
+        self.assertEqual(self.api.sent, [])
+
+    def test_posting_off_sends_nothing(self):
+        self.state.update("settings", on=False)
+        with self.assertRaises(SystemExit) as e:
+            self.cmd("✅", status="m482913")
+        self.assertEqual(e.exception.code, 3)
+        self.assertEqual(self.api.sent, [])
+
+    def test_dry_run_shows_the_routes(self):
+        self.poster = post.Poster(self.p, api=self.poster.api, dry=True)
+        self.cmd("✅", status="m482913", dry_run=True)
+        printed = self.out.getvalue()
+        base = f"/channels/60/messages/{YANG}/reactions/"
+        for line in (f"DELETE {base}👍/@me", f"DELETE {base}🔨/@me", f"PUT {base}✅/@me"):
+            self.assertIn(line, printed)
+        self.assertEqual(self.api.sent, [])
+        self.assertEqual(self.on_message(me=True), {"👍": 1, "🔨": 2})
+
+    def test_parser_keeps_status_alone(self):
+        import ctx
+
+        a = ctx.parser(["post"]).parse_args(["post", "--status"])
+        self.assertEqual((a.status, a.text), ("", []))
+        a = ctx.parser(["post"]).parse_args(["post", "--status", "m482913", "✅"])
+        self.assertEqual((a.status, a.text), ("m482913", ["✅"]))
+        a = ctx.parser(["post"]).parse_args(["post", "--unreact", "m482913"])
+        self.assertEqual((a.unreact, a.text), ("m482913", []))
+
+    def test_status_alone_still_reports(self):
+        from unittest import mock
+
+        with mock.patch.object(post.proj, "load", return_value=self.p):
+            post.cmd_post(ByHand.args(self, status=""))
+        self.assertIn("posting: ", self.out.getvalue())
+        self.assertEqual(self.api.sent, [])
+
+    def test_skill_tells_agents_to_use_status(self):
+        import agents
+
+        self.assertIn("ctx post --status m482913 🔨", agents.SKILL)
 
 
 class Transcript(unittest.TestCase):

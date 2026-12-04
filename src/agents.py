@@ -69,7 +69,8 @@ ctx post --reply m482913 --thread "<thread name>" --as <your name> "the bloater 
 
 - The reply goes into the thread the message is in; with `--thread`, ctx refuses if the message isn't in that thread. It only works for messages in the updates channel and its threads.
 - It doesn't ping the person (use `--ping` only when asked). Several short messages are fine: reply with the first, post the rest without `--reply`.
-- To acknowledge a message without words (seen, on it, done), react instead: `ctx post --react m482913 👀`, then `ctx post --react m482913 ✅` when it's done. Several emoji may follow, and a server emoji goes as `<:name:id>`. The same message rules apply.
+- Show where each request stands with ONE reaction on its message, swapped as it moves: `ctx post --status m482913 👍` when you've seen it, `ctx post --status m482913 🔨` when you start on it, `ctx post --status m482913 ✅` when it's done. `--status` takes your other reactions off that message and puts this one on, so never stack them with `--react`. The same message rules apply.
+- `ctx post --react m482913 👀` adds reactions without taking any off (several emoji may follow; a server emoji goes as `<:name:id>`); `ctx post --unreact m482913 [👀]` takes yours off (no emoji: all of yours). Other people's reactions are never touched.
 - `--dry-run` shows what would be sent, the reply reference included.
 
 - If it says posting is off or this session is muted (exit code 3), nothing was sent: carry on, and say in your reply that the update wasn't posted. Never post secrets, tokens or other people's private messages.

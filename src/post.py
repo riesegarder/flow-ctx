@@ -11,6 +11,9 @@ Nothing posts on its own: no hook sends anything (`ctx post --hook` is accepted 
                                    the message must be in the updates channel or one of its threads (and in --thread
                                    if given). It doesn't ping them; only the first of several messages is the reply.
   ctx post --react m123456 👍 [✅]  react to a message: the same m-number, id or link, the same channel rule
+  ctx post --unreact m123456 [👍]  take the bot's own reactions off it (no emoji: all of them)
+  ctx post --status m123456 ✅     a request's status: the bot's other reactions come off, this one goes on, so the
+                                   message shows one (👍 seen → 🔨 working → ✅ done)
   ctx post --on [12h] [--thread NAME] | --off | --status
   ctx post --mute | --unmute       this session posts nothing (a run's coordinator)
 
@@ -440,22 +443,71 @@ class Poster:
         --thread if given). Returns how many were added."""
         self.check_reply(reply, thread=thread)
         for e in emojis:
-            path = f"/channels/{reply['channel']}/messages/{reply['id']}/reactions/{emoji_path(e)}/@me"
-            try:
-                try:
-                    self.call("PUT", path, b"")  # an empty body, so it goes with Content-Length: 0
-                except net.ApiError as err:
-                    if err.code != THREAD_ARCHIVED:
-                        raise
-                    self.call("PATCH", f"/channels/{reply['channel']}", {"archived": False})
-                    self.call("PUT", path, b"")
-            except net.ApiError as err:
-                if err.code == UNKNOWN_EMOJI:
-                    die(f"Discord doesn't know the emoji {e!r}: give the emoji itself (👍) or a server emoji as <:name:id>")
-                if err.code == MISSING_PERMISSIONS:
-                    die("the bot may not react there: give it Add Reactions in the updates channel (`ctx setup` checks it)")
-                raise
+            self.reaction("PUT", reply, emoji_path(e))
         return len(emojis)
+
+    def unreact(self, reply, emojis=(), thread=None):
+        """Take the bot's own reactions off the message: these emoji, or with none every one it put there. Nobody
+        else's reactions are touched. Returns the ones taken off (as emoji_path gives them)."""
+        self.check_reply(reply, thread=thread)
+        gone = [emoji_path(e) for e in emojis] if emojis else self.own_reactions(reply)
+        for e in gone:
+            self.reaction("DELETE", reply, e)
+        return gone
+
+    def set_status(self, reply, emoji, thread=None):
+        """Make emoji the bot's only reaction on the message: every other one it put there comes off, then this one
+        goes on (left alone if it is there already). Returns the ones taken off."""
+        self.check_reply(reply, thread=thread)
+        want = emoji_path(emoji)
+        have = self.own_reactions(reply)
+        gone = [e for e in have if not same_emoji(e, want)]
+        for e in gone:
+            self.reaction("DELETE", reply, e)
+        if len(gone) == len(have):
+            self.reaction("PUT", reply, want)
+        return gone
+
+    def reaction(self, method, reply, e):
+        """PUT or DELETE the bot's own reaction e (URL-encoded, as emoji_path gives it), reopening an archived thread."""
+        path = f"/channels/{reply['channel']}/messages/{reply['id']}/reactions/{e}/@me"
+        body = b"" if method == "PUT" else None  # PUT goes with an empty body, so Content-Length: 0
+        try:
+            try:
+                self.call(method, path, body)
+            except net.ApiError as err:
+                if err.code != THREAD_ARCHIVED:
+                    raise
+                self.call("PATCH", f"/channels/{reply['channel']}", {"archived": False})
+                self.call(method, path, body)
+        except net.ApiError as err:
+            if err.code == UNKNOWN_EMOJI:
+                die(f"Discord doesn't know the emoji {urllib.parse.unquote(e)!r}: give the emoji itself (👍) or a server "
+                    "emoji as <:name:id>")
+            if err.code == MISSING_PERMISSIONS:
+                die("the bot may not react there: give it Add Reactions in the updates channel (`ctx setup` checks it)")
+            raise
+
+    def own_reactions(self, reply):
+        """The reactions the bot itself put on the message, as emoji_path gives them, read from Discord (the copy
+        doesn't keep reactions). A dry run reads too when the bot token is on this device; without it, it can't tell."""
+        api = self.api
+        if api is None:
+            token = secret.bot_token(self.p.discord)
+            if not token:
+                print(f"GET /channels/{reply['channel']}/messages/{reply['id']}  (no bot token here: a dry run can't see "
+                      "the bot's reactions; each would be taken off with DELETE …/reactions/<emoji>/@me)")
+                return []
+            api = net.Discord(token)
+        try:
+            m = api.get(f"/channels/{reply['channel']}/messages/{reply['id']}")
+        except net.ApiError as err:
+            if err.status == 404:
+                die(f"message {reply['id']} isn't on Discord any more (deleted?). Nothing changed.")
+            if err.status == 403:
+                die("the bot can't read that message: give it Read Message History in the updates channel")
+            raise
+        return [reaction_path(r.get("emoji") or {}) for r in m.get("reactions") or [] if r.get("me")]
 
     def check_reply(self, reply, channel=False, thread=None):
         """Stop unless the message replied to is in the updates channel or one of its threads (and in --thread, or the
@@ -536,8 +588,25 @@ def emoji_path(e):
     if m:
         e = f"{m.group(1) or m.group(3)}:{m.group(2) or m.group(4)}"
     elif not e or (re.search(r"[A-Za-z0-9]", e) and not re.fullmatch("[0-9#*]️?⃣", e)):  # 1️⃣ is an emoji
-        die(f"--react takes emoji themselves (👍 ✅) or server emoji as <:name:id>, not {e!r} (no :shortcodes:)")
+        die(f"reactions are emoji themselves (👍 ✅) or server emoji as <:name:id>, not {e!r} (no :shortcodes:)")
     return urllib.parse.quote(e, safe=":")
+
+
+def reaction_path(emoji):
+    """emoji_path for an emoji object Discord sends in a message's reactions: {"id": null, "name": "👍"} or a server
+    emoji's {"id": "123", "name": "pog"}."""
+    e = f"{emoji.get('name')}:{emoji['id']}" if emoji.get("id") else emoji.get("name") or ""
+    return urllib.parse.quote(e, safe=":")
+
+
+def same_emoji(a, b):
+    """Two emoji_path values for the same emoji: ✅ with or without its variation selector, a server emoji by id."""
+    a, b = (urllib.parse.unquote(x).replace("\ufe0f", "") for x in (a, b))
+    return a == b or (":" in a and ":" in b and a.rsplit(":", 1)[1] == b.rsplit(":", 1)[1])
+
+
+def shown(paths):
+    return " ".join(urllib.parse.unquote(e) for e in paths)
 
 
 def copy_db(p):
@@ -657,7 +726,7 @@ def cmd_post(a):
         if not (p.config.get("post") or {}).get("channel"):
             print(paint(f'but no channel is set: "post": {{"channel": "<name or id>"}} in {proj.CONFIG}', "warn"))
         return
-    if a.status:
+    if a.status == "" or a.status is True:  # --status alone; --status MESSAGE sets a reaction (below)
         return status(p, state)
     if a.mute is not None or a.unmute is not None:
         who_ = (a.mute if a.mute is not None else a.unmute) or a.session or os.environ.get("CLAUDE_CODE_SESSION_ID")
@@ -680,7 +749,7 @@ def cmd_post(a):
     if not a.dry_run and muted(state, session):
         print(paint("ctx: this session is muted (`ctx post --unmute`); nothing sent", "warn", sys.stderr), file=sys.stderr)
         sys.exit(3)
-    if getattr(a, "react", None):
+    if getattr(a, "react", None) or getattr(a, "unreact", None) or a.status:
         return react(p, a)
     who = Who(session=session, thread=a.thread or state.read("settings").get("thread"), name=a.as_)
     ping = ping_ids(p, a.ping) if a.ping else ()
@@ -697,23 +766,41 @@ def cmd_post(a):
 
 
 def react(p, a):
-    """`ctx post --react MESSAGE 👍 ✅`: the text is the emoji; nothing is posted."""
+    """`ctx post --react MESSAGE 👍 ✅`, `--unreact MESSAGE [👍]`, `--status MESSAGE ✅`: the text is the emoji;
+    nothing is posted."""
+    modes = [(f, ref) for f, ref in (("--react", getattr(a, "react", None)), ("--unreact", getattr(a, "unreact", None)),
+                                     ("--status", a.status or None)) if ref]
+    flag, ref = modes[0]
+    if len(modes) > 1:
+        die(f"{' and '.join(f for f, _ in modes)}: one at a time. Nothing sent.")
     clash = [f for f, on in (("-f", a.file), ("--reply", getattr(a, "reply", None)), ("--channel", a.channel),
                              ("--ping", a.ping), ("--long", a.long), ("--as", a.as_)) if on]
     if clash:
-        die(f"--react only adds reactions; {', '.join(clash)} belong to a post. Nothing sent.")
+        die(f"{flag} only changes reactions; {', '.join(clash)} belong to a post. Nothing sent.")
     emojis = [x for w in a.text or [] for x in w.split()]
-    if not emojis:
+    if flag == "--react" and not emojis:
         die("--react MESSAGE needs the emoji too: ctx post --react m123456 👍")
+    if flag == "--status" and len(emojis) != 1:
+        die(f"--status MESSAGE takes one emoji, the status (ctx post --status m123456 ✅), not {len(emojis)}. Nothing sent.")
     for e in emojis:
         emoji_path(e)  # every one checked before any is sent
     poster = Poster(p, dry=a.dry_run)
-    reply = find_reply(p, a.react, poster, a.thread)
-    n = poster.react(reply, emojis, a.thread)
+    reply = find_reply(p, ref, poster, a.thread)
+    where = f"message {reply['id']} in " + (f"thread {reply['name']}" if reply["parent"] else f"#{reply['name']}")
+    if flag == "--react":
+        n = poster.react(reply, emojis, a.thread)
+        if not a.dry_run:
+            print(f"reacted {' '.join(emojis)} to {where}")
+        return n
+    if flag == "--unreact":
+        gone = poster.unreact(reply, emojis, a.thread)
+        if not a.dry_run:
+            print(f"took {shown(gone)} off {where}" if gone else f"the bot had no reactions on {where}")
+        return len(gone)
+    gone = poster.set_status(reply, emojis[0], a.thread)
     if not a.dry_run:
-        print(f"reacted {' '.join(emojis)} to message {reply['id']} in "
-              + (f"thread {reply['name']}" if reply["parent"] else f"#{reply['name']}"))
-    return n
+        print(f"status {emojis[0]} on {where}" + (f" (took off {shown(gone)})" if gone else ""))
+    return 1
 
 
 def check_length(text):

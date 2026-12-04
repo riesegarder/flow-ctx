@@ -17,7 +17,7 @@ import sys
 import out
 from out import die, paint
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 
 def cmd_token(a):
     import project as proj
@@ -176,6 +176,8 @@ def parser(argv=None):
     s.add_argument("--react", metavar="MESSAGE",
                    help="react to this message with the emoji given as the text (👍 ✅, or <:name:id>): a link, an id, "
                         "or the m123456 `ctx watch --print-new` shows")
+    s.add_argument("--unreact", metavar="MESSAGE",
+                   help="take the bot's own reactions off this message: the emoji given as the text, or all of them")
     s.add_argument("--ping", action="append", help="mention this person (\"me\" = the config's \"me\"); the only pings ctx sends")
     s.add_argument("--session", help="which session's thread (default: this Claude Code session)")
     s.add_argument("--hook", action="store_true", help=argparse.SUPPRESS)  # retired: posts nothing
@@ -183,7 +185,9 @@ def parser(argv=None):
     s.add_argument("--long", action="store_true", help="longer than a status line (a run's final summary)")
     s.add_argument("--on", nargs="?", const="", metavar="FOR", help="let this device post (optionally for a while: 12h, 90m)")
     s.add_argument("--off", action="store_true", help="stop this device posting")
-    s.add_argument("--status", action="store_true", help="on or off, the channel, hooks, the last hook error")
+    s.add_argument("--status", nargs="?", const="", metavar="MESSAGE",
+                   help="alone: on or off, the channel, muted sessions. With a message and one emoji (--status m123456 ✅): "
+                        "make that the bot's only reaction on it, a request's status (👍 seen, 🔨 working, ✅ done)")
     s.add_argument("--mute", nargs="?", const="", metavar="SESSION",
                    help="this session (or the one named) posts nothing, e.g. a run's coordinator")
     s.add_argument("--unmute", nargs="?", const="", metavar="SESSION", help="it posts again")

@@ -51,7 +51,7 @@ in `flow-ctx.json`, then give the bot View Channel, Send Messages, Attach Files,
 ctx post --on 12h                      # each Claude Code session gets its own thread, named after it
 ctx post --on 12h --thread "patch 0.4" # or every session shares one thread, each message tagged with its session
 ctx post --off
-ctx post --status                      # on or off, the channel, hooks, the last hook error
+ctx post --status                      # on or off, the channel, muted sessions
 ```
 
 Agents post with `ctx post "text" -f clip.mp4 -f shot.png` (`--channel` for the channel itself, `--ping me` to mention you). Videos over the server's upload limit (10 MB, more with boosts) are shrunk with ffmpeg; if that can't get them under, a 3x3 grid of stills goes instead, with the path of the full file. Pings go only to people `--ping` names; `@everyone` and roles never ping.
@@ -59,6 +59,8 @@ Agents post with `ctx post "text" -f clip.mp4 -f shot.png` (`--channel` for the 
 To answer someone, an agent replies to their message: `ctx post --reply m482913 "text"` takes the `m123456` a `ctx watch --print-new` line ends with (or a message id or link) and sends a Discord reply in the thread that message is in. The message must be in the updates channel or one of its threads (and in `--thread`, if given). The reply doesn't ping its author; with several messages only the first is the reply. `--dry-run` shows the reply reference.
 
 `ctx post --react m482913 👍 ✅` adds reactions to a message instead (the same m-number, id or link, and the same channel rule; a server emoji goes as `<:name:id>`).
+
+To show where a request stands, an agent keeps one reaction on its message and swaps it: `ctx post --status m482913 🔨` takes the bot's other reactions off that message and puts 🔨 on (👍 seen → 🔨 working → ✅ done). `ctx post --unreact m482913 [👍]` only takes the bot's own reactions off (no emoji: all of them). Other people's reactions are never touched.
 
 Hooks post without the agent doing anything: each plan step started and finished (the Claude desktop app's task list, or TodoWrite), the end of each turn with its last message, and permission waits. Add to `.claude/settings.json`:
 
@@ -76,7 +78,7 @@ In the project's `rokit.toml`:
 
 ```toml
 [tools]
-ctx = "riesegarder/flow-ctx@0.7.0"
+ctx = "riesegarder/flow-ctx@0.7.1"
 ```
 
 ```powershell
