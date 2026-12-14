@@ -215,7 +215,8 @@ def cmd_sync(a):
         die("; ".join(res["failed"]))
     if auto_watch(p) and not watcher_on(con):
         try:
-            start_watcher(p)
+            if not start_watcher(p):
+                print(paint("ctx: the watcher can't run in the background under rokit; `ctx watch` in a terminal of its own keeps the copy live", "dim"))
         except OSError as e:
             print(paint(f"ctx: couldn't start the watcher ({e})", "warn"))
 
@@ -249,30 +250,31 @@ def watcher_env():
 DETACHED, NEW_GROUP, NO_WINDOW, BREAKAWAY = 0x00000008, 0x00000200, 0x08000000, 0x01000000
 
 
-def start_watcher(p, slow_ok=True):
+def start_watcher(p, attached_ok=False):
     """Start `ctx watch` in the background, detached from this terminal. A second one exits at once.
 
-    On Windows it must also get out of the job this command may run in: rokit runs every tool in a job that ends
-    every process in it when the tool exits, and doesn't let children break away, which took every watcher with it.
-    So: break away if the job allows it, else have WMI start it (outside any job of ours; ~1-3 s, so only when
-    slow_ok: the pulse hook leaves that to the next ctx command)."""
+    rokit runs every tool in a Windows job that ends every process in it when the tool exits and doesn't let
+    children break away. There the watcher can't outlive this command, so it isn't started (returns False) unless
+    attached_ok: a long-running command (`watch --print-new`) runs it as its own child, ended with it. Otherwise
+    `ctx watch` in a terminal of its own runs it. Nothing else gets around the job without looking like malware."""
     cmd = [*self_command(), "watch", "--background"]
     with open(p.data / "watch.log", "a", encoding="utf-8") as log:
         kw = {"cwd": p.root, "stdin": subprocess.DEVNULL, "stdout": log, "stderr": subprocess.STDOUT, "close_fds": True,
               "env": watcher_env()}
         if os.name != "nt":
             subprocess.Popen(cmd, start_new_session=True, **kw)
-            return
+            return True
         if not in_job():
             subprocess.Popen(cmd, creationflags=DETACHED | NEW_GROUP | NO_WINDOW, **kw)
-            return
+            return True
         try:
             subprocess.Popen(cmd, creationflags=DETACHED | NEW_GROUP | NO_WINDOW | BREAKAWAY, **kw)
-            return
+            return True
         except PermissionError:  # the job doesn't allow breaking away
-            pass
-    if slow_ok:
-        start_outside_job(cmd, p.root)
+            if not attached_ok:
+                return False
+        subprocess.Popen(cmd, creationflags=NO_WINDOW, **kw)
+        return True
 
 
 def in_job():
@@ -282,27 +284,6 @@ def in_job():
     k.GetCurrentProcess.restype = ctypes.c_void_p
     res = ctypes.c_int(0)
     return bool(k.IsProcessInJob(ctypes.c_void_p(k.GetCurrentProcess()), None, ctypes.byref(res)) and res.value)
-
-
-def start_outside_job(cmd, cwd):
-    """Win32_Process.Create: the process belongs to WMI's host, not to us, so no job of ours ends it.
-    It gets the user's environment, not this one. `ctx watch --background` opens its own log.
-    ShowWindow=0 (SW_HIDE) is what keeps it off screen: without it the console gets a visible window, which Windows
-    Terminal (as the default terminal) shows for as long as the watcher runs. Its children share that hidden console."""
-    def q(x):
-        return "'" + str(x).replace("'", "''") + "'"
-
-    line = subprocess.list2cmdline(cmd)
-    script = ("$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}; "
-              f"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments "
-              f"@{{CommandLine={q(line)}; CurrentDirectory={q(cwd)}; ProcessStartupInformation=$si}}; exit $r.ReturnValue")
-    try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
-                           timeout=60, creationflags=NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        raise OSError("starting the watcher through WMI took over a minute") from None
-    if r.returncode != 0:
-        raise OSError(f"couldn't start the watcher through WMI (exit {r.returncode}): {(r.stderr or r.stdout).strip()[-200:]}")
 
 
 def cmd_watch(a):
@@ -328,7 +309,7 @@ def cmd_watch(a):
         if not a.background:
             print("a watcher is already running for this project (`ctx watch --stop` stops it)")
         return
-    if a.background:  # started through WMI it has no stdout of its own; append to the log either way
+    if a.background:  # detached it has no stdout of its own; append to the log either way
         sys.stdout = sys.stderr = open(p.data / "watch.log", "a", encoding="utf-8", buffering=1)
     store.set_meta(con, "watch_stop", None)
     store.set_meta(con, "watch_pid", os.getpid())
@@ -431,7 +412,7 @@ def print_new(p, con, a):
         con.commit()
         if not watcher_on(con) and auto_watch(p) and not os.environ.get("CTX_OFFLINE"):
             try:
-                start_watcher(p)
+                start_watcher(p, attached_ok=True)
             except OSError:
                 pass
         rows = con.execute("""SELECT m.* FROM d_messages m LEFT JOIN d_users u ON u.id=m.author_id
@@ -525,7 +506,7 @@ def pulse(a):
         except sqlite3.OperationalError:
             con.rollback()
         if not watcher_on(con) and auto_watch(p):
-            start_watcher(p, slow_ok=False)  # only if that's instant: a hook must not wait
+            start_watcher(p)
     session = str(hook.get("session_id") or a.session or "default")
     st = reading.state(p)
     pulses = st.get("pulse") or {}

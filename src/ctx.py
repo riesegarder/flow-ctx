@@ -17,7 +17,7 @@ import sys
 import out
 from out import die, paint
 
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 
 def cmd_token(a):
     import project as proj

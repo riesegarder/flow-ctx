@@ -27,7 +27,8 @@ subprocess.run([sys.executable, "-m", "nuitka", "--onefile", "--assume-yes-for-d
                 f"--onefile-tempdir-spec={{CACHE_DIR}}/flow-ctx/{version}",
                 f"--include-module={','.join(MODULES)}",
                 "--nofollow-import-to=yt_dlp",  # not bundled: video links use the yt-dlp on PATH
-                f"--file-version={numeric}", f"--product-version={numeric}", "--product-name=flow-ctx", "--file-description=ctx",
+                f"--file-version={numeric}", f"--product-version={numeric}", "--product-name=flow-ctx", "--file-description=ctx: local copy of a Discord server and Trello board",
+                "--company-name=riesegarder", "--copyright=Copyright (c) 2026 riesegarder",
                 "--windows-console-mode=force", str(SRC / "ctx.py")], cwd=ROOT, check=True)
 shutil.rmtree(DIST / "ctx.build", ignore_errors=True)
 

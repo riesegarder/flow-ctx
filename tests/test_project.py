@@ -43,6 +43,35 @@ class WatcherLaunch(unittest.TestCase):
         self.assertNotIn("NUITKA_ONEFILE_START", env)
         self.assertEqual(env["CTX_KEEP"], "1")
 
+    def launch_in_locked_job(self, attached_ok):
+        import live
+
+        calls = []
+
+        def popen(cmd, creationflags=0, **kw):
+            calls.append(creationflags)
+            if creationflags & live.BREAKAWAY:
+                raise PermissionError("no breakaway")
+
+        with tempfile.TemporaryDirectory() as d, \
+                unittest.mock.patch.object(live.os, "name", "nt"), \
+                unittest.mock.patch.object(live, "in_job", lambda: True), \
+                unittest.mock.patch.object(live.subprocess, "Popen", popen):
+            p = unittest.mock.Mock(data=Path(d), root=Path(d))
+            return live.start_watcher(p, attached_ok=attached_ok), calls
+
+    def test_a_job_without_breakaway_starts_nothing_detached(self):
+        started, calls = self.launch_in_locked_job(attached_ok=False)
+        self.assertFalse(started)
+        self.assertEqual(len(calls), 1)
+
+    def test_a_long_command_runs_the_watcher_as_its_own_child(self):
+        import live
+
+        started, calls = self.launch_in_locked_job(attached_ok=True)
+        self.assertTrue(started)
+        self.assertEqual(calls[-1], live.NO_WINDOW)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,7 +6,7 @@ It reads, and never changes anything on Discord or Trello: card updates stay wit
 
 ## What it does
 
-- **Everything, kept fresh.** It copies every channel, thread (archived ones too) and forum post the bot can read, plus every card, checklist, comment and the board's full change history. A background watcher keeps it current while you use ctx: new Discord messages arrive over the gateway within a second or two, and every 30 seconds it also checks for anything the gateway missed and for card changes. Every output starts with how fresh the copy is.
+- **Everything, kept fresh.** It copies every channel, thread (archived ones too) and forum post the bot can read, plus every card, checklist, comment and the board's full change history. A background watcher keeps it current while you use ctx (under rokit, run `ctx watch` in a terminal of its own; rokit doesn't let it start in the background): new Discord messages arrive over the gateway within a second or two, and every 30 seconds it also checks for anything the gateway missed and for card changes. Every output starts with how fresh the copy is.
 - **Everything on disk.** Attachments and links are downloaded:
   - Google Docs, Sheets and Slides are exported.
   - YouTube, Medal, Streamable and Twitch videos are downloaded with yt-dlp, if it's installed (`winget install yt-dlp.yt-dlp`). When a video download fails, ctx updates yt-dlp (winget's copy with `winget upgrade`, any other with `yt-dlp -U`), at most once a day, and tries again.
@@ -30,7 +30,7 @@ All reading commands take `--since`, `--until` and `--on`, with values such as `
 | `ctx from <person>` | Everything one person said or changed (the last 7 days by default) |
 | `ctx file f42` | A file's path and source; `--open`, `--folder`, `--frames 6` for stills from a video |
 | `ctx sync` | Sync by hand (rarely needed); `--full` reads all history again |
-| `ctx watch` | The background watcher; it starts on its own (`--status`, `--stop`). `--print-new` prints a line per new message from a person as it arrives (`--thread <name>` for one thread, `--minutes N` to stop), ending with its `m123456` for `ctx post --reply`: for an agent's Monitor |
+| `ctx watch` | The background watcher (`--status`, `--stop`). It starts on its own, except under rokit, whose job ends it with the command: there, leave `ctx watch` running in a terminal. Every command still syncs first, so reads stay fresh without it. `--print-new` prints a line per new message from a person as it arrives (`--thread <name>` for one thread, `--minutes N` to stop), ending with its `m123456` for `ctx post --reply`: for an agent's Monitor |
 | `ctx pulse` | One line on what changed since an agent's last turn, for a Claude Code hook |
 | `ctx agents --write` | Writes the `ctx` skill and the `ctx-research` subagent into the repo's `.claude/` |
 | `ctx post` | Agents' status updates, clips and screenshots to the updates channel (see below) |

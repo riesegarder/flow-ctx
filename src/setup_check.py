@@ -95,7 +95,7 @@ def main():
 
         con2 = store.connect(p.db_path)
         s.step(True if live.watcher_on(con2) else None, "watcher keeping the copy live" if live.watcher_on(con2) else
-               "watcher (starts on its own with the next ctx command; `ctx watch --status`)", [])
+               "watcher (starts with the next ctx command, or under rokit run `ctx watch` in a terminal; `ctx watch --status`)", [])
 
     s.head("5. Agents (optional)")
     if p:
